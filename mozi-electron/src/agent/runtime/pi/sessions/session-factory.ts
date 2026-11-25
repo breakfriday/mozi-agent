@@ -80,7 +80,7 @@ export class PiSessionFactory {
             }),
         },
       ],
-      systemPrompt: MOZI_SYSTEM_PROMPT_1,
+      systemPrompt: MOZI_SYSTEM_PROMPT,
       appendSystemPrompt: [
         browser ? BROWSER_WEB_GUIDELINES : PROVIDER_WEB_GUIDELINES,
         ...collectToolGuidelines(customTools),

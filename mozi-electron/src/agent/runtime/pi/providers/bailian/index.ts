@@ -20,12 +20,13 @@ export function createBailianPlugin(): ProviderPlugin {
     priority: 100,
     authMethods: ["api_key"],
     endpointLocked: true,
+    dynamicModels: true,
     customModelDefaults: "first-model",
     async createConfig({ cwd, agentDir }) {
       const key = JSON.stringify([cwd, agentDir]);
       let pending = packages.get(key);
       if (!pending) {
-        pending = loadBailianProvider(cwd, agentDir);
+        pending = loadBailianProvider();
         packages.set(key, pending);
         void pending.catch(() => {
           if (packages.get(key) === pending) packages.delete(key);

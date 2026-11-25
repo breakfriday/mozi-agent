@@ -6,9 +6,7 @@ const os = require('node:os');
 const createLoader = require('../helpers/load-ts.cjs');
 async function fixture(t) {
   const sdk = await import('@earendil-works/pi-coding-agent');
-  const packageLoad = createLoader();
-  const extension = packageLoad(path.resolve(__dirname, '../../node_modules/@aiwayds/pi-bailian-token-plan/index.ts'));
-  const load = createLoader({ [path.resolve(__dirname, '../../src/agent/runtime/pi/providers/antigravity/provider.ts')]: await require('../helpers/antigravity.cjs')(), '@earendil-works/pi-coding-agent': sdk, '@aiwayds/pi-bailian-token-plan': extension });
+  const load = createLoader({ [path.resolve(__dirname, '../../src/agent/runtime/pi/providers/antigravity/provider.ts')]: await require('../helpers/antigravity.cjs')(), '@earendil-works/pi-coding-agent': sdk });
   const { createPiProviderManager: createManager } = load(path.resolve(__dirname, '../../src/agent/runtime/pi/providers/create-providers.ts'));
   const root = mkdtempSync(path.join(os.tmpdir(), 'mozi-provider-'));
   const config = { dataDir: root, cwd: root, piDir: path.join(root, 'external-pi') };
@@ -225,14 +223,17 @@ test('real Responses tool calls execute locally and expose success and failure i
   assert.deepEqual(JSON.parse(JSON.stringify(history.find(message => message.tools?.length).tools)), latest);
 });
 
-test('real Pi loads the pinned extension model catalog without credentials or ambient extensions', async t => {
+test('real Pi loads the Bailian Token Plan Individual catalog with qwen4-max without credentials or ambient extensions', async t => {
   const f = await fixture(t);
   const providers = await f.manager.listProviders();
   const bailian = providers.find(item => item.id === 'bailian-tp');
   assert.ok(bailian); assert.equal(bailian.source, 'extension'); assert.equal(bailian.configured, false);
-  assert.equal(bailian.models.length, 8);
+  assert.equal(bailian.catalogStatus, 'idle');
+  assert.equal(bailian.models[0].id, 'qwen4-max');
+  assert.ok(bailian.models.length >= 14);
   assert.ok(bailian.models.every(model => model.supportsWebTools === true));
   assert.ok(bailian.models.some(model => model.id === 'deepseek-v4-pro'));
+  assert.ok(bailian.models.some(model => model.id === 'qwen3.8-max'));
   for (const model of bailian.models) {
     assert.deepEqual(Array.from(model.thinkingLevels), ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'], model.id);
   }
@@ -268,6 +269,7 @@ test('custom provider/key persist privately, are not returned, and edits do not 
 
 test('Token Plan refuses endpoint overrides and uses Responses defaults when adding models', async t => {
   const f = await fixture(t);
+  const baselineCount = (await f.manager.listProviders()).find(p => p.id === 'bailian-tp').models.length;
   await assert.rejects(f.manager.saveProvider({ providerId: 'bailian-tp', baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1' }), e => e.code === 'INVALID_ARGUMENT');
   await assert.rejects(f.manager.saveProvider({ providerId: 'bailian-tp', api: 'anthropic-messages' }), e => e.code === 'INVALID_ARGUMENT');
   await f.manager.saveProvider({ providerId: 'bailian-tp', apiKey: 'fixture-plan-key', models: [
@@ -276,7 +278,7 @@ test('Token Plan refuses endpoint overrides and uses Responses defaults when add
     { ...custom().models[0], id: 'qwen3.8-max', reasoning: true },
   ] });
   const configured = (await f.manager.listProviders()).find(p => p.id === 'bailian-tp');
-  assert.equal(configured.models.length, 10); assert.equal(configured.configured, true);
+  assert.equal(configured.models.length, baselineCount + 2); assert.equal(configured.configured, true);
   const prepared = await f.manager.prepare({ providerId: 'bailian-tp', modelId: 'model' });
   assert.equal(prepared.model.baseUrl, 'https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1');
   assert.equal(prepared.model.api, 'openai-responses');
@@ -784,6 +786,103 @@ test('dynamic Antigravity catalog publishes new Gemini models, preserves cache o
   const reopened = f.createManager(f.config); t.after(() => reopened.dispose());
   assert.ok((await reopened.listProviders()).find(p => p.id === 'antigravity').models.some(m => m.id === 'gemini-4-fixture'));
   await reopened.refreshProviderModels('antigravity');
+});
+
+test('dynamic Bailian catalog syncs latest Individual models, probes /models, coexists with custom models and caps off-mode Qwen output', async t => {
+  const f = await fixture(t);
+  const originalFetch = globalThis.fetch;
+  const seenUrls = [];
+  let fail = false;
+  globalThis.fetch = async (url, init) => {
+    const target = String(url);
+    if (target.startsWith('http://127.0.0.1:')) return originalFetch(url, init);
+    seenUrls.push(target);
+    if (fail) throw new Error('fixture network offline');
+    if (target.includes('qwen-token-plan-individual-cn')) {
+      return new Response(JSON.stringify([
+        { id: 'qwen4.5-max-preview', name: 'Qwen4.5 Max Preview', api: 'openai-completions',
+          baseUrl: 'https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1', reasoning: true,
+          input: ['text', 'image'], contextWindow: 1000000, maxTokens: 393216, type: 'chat' },
+      ]), { status: 200, headers: { 'content-type': 'application/json' } });
+    }
+    if (target.includes('qwen-token-plan-cn')) {
+      return new Response(JSON.stringify([
+        { id: 'qwen4.5-max', name: 'Qwen4.5 Max', api: 'openai-completions',
+          baseUrl: 'https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1', reasoning: true,
+          input: ['text', 'image'], contextWindow: 1000000, maxTokens: 262144, type: 'chat' },
+      ]), { status: 200, headers: { 'content-type': 'application/json' } });
+    }
+    if (target.endsWith('/compatible-mode/v1/models')) {
+      assert.equal(init.headers.authorization, 'Bearer fixture-plan-key');
+      return new Response(JSON.stringify({
+        data: [
+          { id: 'qwen5-max' },
+          { id: 'qwen-image-3.0-pro' },
+          { id: 'qwen-audio-3.0-tts-plus' },
+          { id: 'auto' },
+        ],
+      }), { status: 200, headers: { 'content-type': 'application/json' } });
+    }
+    return new Response('not found', { status: 404 });
+  };
+  t.after(() => { globalThis.fetch = originalFetch; f.manager.dispose(); });
+  await f.manager.saveProvider({
+    providerId: 'bailian-tp',
+    apiKey: 'fixture-plan-key',
+    models: [{ id: 'custom-bailian', name: 'Custom Bailian', contextWindow: 65536, maxTokens: 8192, reasoning: true, vision: false }],
+  });
+  assert.equal(seenUrls.length, 0, 'saving or listing must not start network work');
+  await f.manager.refreshProviderModels('bailian-tp');
+  const synced = (await f.manager.listProviders()).find(p => p.id === 'bailian-tp');
+  assert.equal(synced.catalogStatus, 'ready');
+  assert.ok(synced.models.some(m => m.id === 'qwen4-max'));
+  assert.ok(synced.models.some(m => m.id === 'qwen4.5-max'), 'release sibling of Individual preview model is included');
+  assert.ok(synced.models.some(m => m.id === 'qwen5-max'), 'live /models chat addition is discovered');
+  assert.ok(synced.models.some(m => m.id === 'custom-bailian'), 'user custom model survives dynamic catalog sync');
+  for (const nonChat of ['qwen-image-3.0-pro', 'qwen-audio-3.0-tts-plus', 'auto']) {
+    assert.equal(synced.models.some(m => m.id === nonChat), false, nonChat);
+  }
+  for (const id of ['qwen4.5-max', 'qwen5-max', 'custom-bailian']) {
+    const binding = await f.manager.prepare({ providerId: 'bailian-tp', modelId: id, thinkingLevel: 'high' });
+    assert.equal(binding.model.baseUrl, 'https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1');
+    assert.equal(binding.model.api, 'openai-responses');
+    assert.equal(binding.model.supportsDeveloperRole, undefined);
+    assert.equal(binding.model.compat.supportsDeveloperRole, false);
+  }
+  const sdk = await import('@earendil-works/pi-coding-agent');
+  const { createServer } = require('node:http');
+  const payloads = [];
+  const server = createServer(async (req, res) => {
+    let body = ''; for await (const chunk of req) body += chunk;
+    payloads.push(JSON.parse(body));
+    respondWithResponses(res, payloads.length, payloads.at(-1).reasoning?.effort !== 'none');
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const { PiSessionFactory } = f.load(path.resolve(__dirname, '../../src/agent/runtime/pi/sessions/session-factory.ts'));
+  for (const thinkingLevel of ['high', 'off']) {
+    const binding = await f.manager.prepare({ providerId: 'bailian-tp', modelId: 'qwen4-max', thinkingLevel });
+    const manager = sdk.SessionManager.inMemory(f.root);
+    const session = await new PiSessionFactory(f.config, undefined, f.manager.configureAgent).create(manager,
+      { sessionId: manager.getSessionId(), engine: 'pi', locator: '', cwd: f.root },
+      { ...binding, model: { ...binding.model, baseUrl: `http://127.0.0.1:${server.address().port}/v1` } });
+    try { await session.prompt('Test max_output_tokens'); }
+    finally { session.dispose(); }
+  }
+  assert.equal(payloads[0].max_output_tokens, 262144);
+  assert.equal(payloads[1].max_output_tokens, 131072, 'non-thinking Qwen requests clamp max_output_tokens to 131072');
+  fail = true;
+  await f.manager.refreshProviderModels('bailian-tp');
+  const offline = (await f.manager.listProviders()).find(p => p.id === 'bailian-tp');
+  assert.equal(offline.catalogStatus, 'failed');
+  assert.ok(offline.models.some(m => m.id === 'qwen5-max'));
+  assert.ok(offline.models.some(m => m.id === 'custom-bailian'));
+  const reopened = f.createManager(f.config);
+  t.after(() => reopened.dispose());
+  const restored = (await reopened.listProviders()).find(p => p.id === 'bailian-tp');
+  assert.ok(restored.models.some(m => m.id === 'qwen4.5-max'));
+  assert.ok(restored.models.some(m => m.id === 'qwen5-max'));
+  assert.ok(restored.models.some(m => m.id === 'custom-bailian'));
 });
 
 test('native SDK environment keys and malformed CLI files cannot configure Mozi', async t => {

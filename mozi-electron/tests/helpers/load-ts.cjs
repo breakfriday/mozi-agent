@@ -8,6 +8,10 @@ module.exports = function createLoader(overrides = {}) {
   const cache = new Map();
   const context = vm.createContext({
     console, URL, TextEncoder, Buffer, AbortController, AbortSignal, setTimeout, clearTimeout, setInterval, clearInterval, setImmediate, structuredClone,
+    fetch: (...args) => globalThis.fetch(...args),
+    Response: globalThis.Response,
+    Headers: globalThis.Headers,
+    Request: globalThis.Request,
     crypto: require("node:crypto").webcrypto,
     process: { env: {} },
   });

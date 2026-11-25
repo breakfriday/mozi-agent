@@ -1,7 +1,7 @@
 {
   "name": "mozi-electron",
   "productName": "mozi-electron",
-  "version": "0.1.14",
+  "version": "0.1.16",
   "description": "DualElectron desktop shell",
   "author": "breakhappy",
   "license": "UNLICENSED",
@@ -29,7 +29,6 @@
     "test:agent:lifecycle": "npm run build:agent && node tests/agent-lifecycle.smoke.cjs"
   },
   "dependencies": {
-    "@aiwayds/pi-bailian-token-plan": "1.1.2",
     "@earendil-works/pi-coding-agent": "1.5.1",
     "@hfrancisla/pi-session-viewer": "^0.5.3",
     "electron-squirrel-startup": "^1.0.1",

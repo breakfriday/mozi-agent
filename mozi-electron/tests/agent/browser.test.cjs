@@ -211,7 +211,7 @@ test('browser tool failures expose the error code in the model-visible message',
 });
 
 test('visual browsing removes Bailian server search while preserving local tools and the shared catalog', async () => {
-  const isolated = createLoader({ '@earendil-works/pi-coding-agent': {}, '@aiwayds/pi-bailian-token-plan': () => {} });
+  const isolated = createLoader({ '@earendil-works/pi-coding-agent': {} });
   const { preserveBailianLocalTools } = isolated(path.resolve(__dirname, '../../src/agent/runtime/pi/providers/bailian/provider.ts'));
   const model = { provider: 'bailian-tp', api: 'openai-responses', id: 'model', samplingParams: { tools: [{ type: 'web_search' }, { type: 'web_extractor' }] } };
   const original = JSON.stringify(model);

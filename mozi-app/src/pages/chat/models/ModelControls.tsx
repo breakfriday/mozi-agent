@@ -38,6 +38,7 @@ import { selectAgentBusy, useAgentStore } from "@/agent/agentStore";
 import { useModelStore } from "@/agent/modelStore";
 import { agentController } from "@/agent/agentController";
 import { modelActions } from "@/agent/modelActions";
+import { bridgeApi } from "@/runtime/bridge";
 import {
   showsAllProviders,
   visibleProviders,
@@ -73,9 +74,35 @@ function ApiKeyProviderEditor({
 }) {
   const [form] = Form.useForm<ProviderForm>();
   const saving = useModelStore((state) => state.saving);
+  const liveProvider =
+    useModelStore((state) =>
+      provider
+        ? state.settings?.providers.find((item) => item.id === provider.id)
+        : undefined,
+    ) ?? provider;
   const [error, setError] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const connected = useAgentStore((state) => state.runtime.state === "ready");
+  const isCatalogRefreshing =
+    refreshing || liveProvider?.catalogStatus === "refreshing";
+  async function refreshCatalog() {
+    if (!liveProvider) return;
+    setError(null);
+    setRefreshing(true);
+    try {
+      await bridgeApi.agent.refreshProviderModels({
+        providerId: liveProvider.id,
+      });
+      await modelActions.refresh();
+    } catch (failure) {
+      setError(
+        failure instanceof Error ? failure.message : "刷新模型目录失败。",
+      );
+    } finally {
+      setRefreshing(false);
+    }
+  }
   async function save(values: ProviderForm) {
     setError(null);
     const input: ProviderSaveInput = {
@@ -135,6 +162,15 @@ function ApiKeyProviderEditor({
               删除 provider
             </Button>
           )}
+          {liveProvider?.catalogStatus && liveProvider.configured && (
+            <Button
+              disabled={saving || !connected || isCatalogRefreshing}
+              loading={isCatalogRefreshing}
+              onClick={() => void refreshCatalog()}
+            >
+              刷新模型
+            </Button>
+          )}
           <Button disabled={saving} onClick={onClose}>
             取消
           </Button>
@@ -171,6 +207,13 @@ function ApiKeyProviderEditor({
             type="info"
             showIcon
             title="此 provider 使用 Token Plan 专属入口，不会自动切换到按量计费通道。"
+          />
+        )}
+        {liveProvider?.catalogStatus && (
+          <Alert
+            type={liveProvider.catalogStatus === "failed" ? "warning" : "info"}
+            showIcon
+            title={`${liveProvider.catalogMessage ?? "支持实时同步最新模型目录。"}（当前共 ${liveProvider.models.length} 个模型）`}
           />
         )}
         <div className={styles.formRow}>

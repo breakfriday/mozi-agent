@@ -92,6 +92,8 @@ export class PiRuntimeFactory implements RuntimeFactory {
       runtime.registerProvider(plugin.id, definition);
       builtinIds.add(plugin.id);
     }
+    enforceOwnedAuth(runtime);
+    await runtime.refresh({ allowNetwork: false });
     for (const [id, original] of Object.entries(config.providers)) {
       const plugin = registry.get(id);
       if (plugin?.settingsEditable === false) continue;
@@ -145,6 +147,29 @@ export class PiRuntimeFactory implements RuntimeFactory {
                   })),
                 ...models,
               ],
+              ...(definition?.refreshModels
+                ? {
+                    refreshModels: async (refreshContext) => {
+                      const refreshed =
+                        await definition.refreshModels!(refreshContext);
+                      return [
+                        ...refreshed
+                          .filter(
+                            (model) =>
+                              !models.some((item) => item.id === model.id),
+                          )
+                          .map((model) => ({
+                            ...model,
+                            ...(saved.baseUrl
+                              ? { baseUrl: saved.baseUrl }
+                              : {}),
+                            ...(saved.api ? { api: saved.api } : {}),
+                          })),
+                        ...models,
+                      ];
+                    },
+                  }
+                : {}),
             }
           : {}),
       });
