@@ -132,7 +132,7 @@ export class DeviceLinkService {
 
   private async doStart(): Promise<DeviceLinkStatus> {
     const httpServer = createServer((req, res) => {
-      this.httpService.handleRequest(req, res);
+      if (!this.handlers.handleHttpRequest?.(req, res)) this.httpService.handleRequest(req, res);
     });
 
     httpServer.on("upgrade", (req, socket, head) => {

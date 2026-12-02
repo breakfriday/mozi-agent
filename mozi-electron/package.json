@@ -31,6 +31,7 @@
   "dependencies": {
     "@earendil-works/pi-coding-agent": "1.5.1",
     "@hfrancisla/pi-session-viewer": "^0.5.3",
+    "busboy": "^1.6.0",
     "electron-squirrel-startup": "^1.0.1",
     "pi-antigravity": "0.11.0",
     "ws": "^8.23.0"
@@ -48,6 +49,7 @@
     "@electron-forge/shared-types": "^7.11.2",
     "@electron/fuses": "^1.8.0",
     "@eslint/js": "^10.0.1",
+    "@types/busboy": "^1.5.5",
     "@types/electron-squirrel-startup": "^1.0.2",
     "@types/node": "^22.14.0",
     "@types/ws": "^8.18.2",

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Alert,
   Button,
@@ -32,6 +32,7 @@ function formatTime(ts: number): string {
 
 export function DeviceLinkSettingsPage() {
   const api = bridgeApi.deviceLink;
+  const seenFiles = useRef(new Set<string>());
   const [state, setState] = useState<DeviceLinkStateView | null>(null);
   const [portDraft, setPortDraft] = useState<number>(8080);
   const [pathDraft, setPathDraft] = useState<string>("/");
@@ -52,6 +53,7 @@ export function DeviceLinkSettingsPage() {
       .getState()
       .then((initial) => {
         if (!mounted) return;
+        initial.recentMessages.forEach(item => { if (item.file) seenFiles.current.add(item.id); });
         setState(initial);
         setPortDraft(initial.settings.port);
         setPathDraft(initial.settings.path);
@@ -63,6 +65,9 @@ export function DeviceLinkSettingsPage() {
     const unsubscribe = api.onEvent((evt) => {
       if (!mounted) return;
       if (evt.type === "stateChanged") {
+        const added = evt.state.recentMessages.filter(item => item.file && !seenFiles.current.has(item.id));
+        evt.state.recentMessages.forEach(item => { if (item.file) seenFiles.current.add(item.id); });
+        if (added.length) setFeedback(`已接收并保存文件：${added.map(item => item.text).join('、')}`);
         setState(evt.state);
       }
     });
@@ -464,7 +469,7 @@ export function DeviceLinkSettingsPage() {
 
         <Card
           size="small"
-          title={`实时文本帧收发（在线设备 ${state.connectedClients.length} 台）`}
+          title={`实时投送记录（在线设备 ${state.connectedClients.length} 台）`}
           extra={
             state.recentMessages.length > 0 ? (
               <Button
@@ -517,7 +522,7 @@ export function DeviceLinkSettingsPage() {
 
             {state.recentMessages.length === 0 ? (
               <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                暂无收发记录。手机端发送的链接或文本将实时显示在此处。
+                暂无投送记录。文本、链接和已保存文件将显示在此处。记录仅保留本次运行期间，清空记录不删除文件。
               </Typography.Text>
             ) : (
               <div
@@ -548,7 +553,7 @@ export function DeviceLinkSettingsPage() {
                           color={msg.direction === "incoming" ? "cyan" : "gold"}
                           style={{ marginInlineEnd: 0 }}
                         >
-                          {msg.direction === "incoming" ? "↓ 手机发来" : "↑ 本机发出"}
+                          {msg.file ? "↓ 文件 · 已保存" : msg.direction === "incoming" ? "↓ 手机发来" : "↑ 本机发出"}
                         </Tag>
                         <Typography.Text type="secondary" style={{ fontSize: 11 }}>
                           {formatTime(msg.timestamp)}
@@ -562,16 +567,23 @@ export function DeviceLinkSettingsPage() {
                         >
                           {msg.text}
                         </Typography.Text>
+                        {msg.file && <div style={{ marginTop: 6 }}>
+                          <Typography.Text type="secondary">{(msg.file.size / 1024).toFixed(1)} KB · 保存路径</Typography.Text>
+                          <div style={{ overflowWrap: "anywhere", fontSize: 12 }}>{msg.file.savedPath}</div>
+                          <Button size="small" style={{ marginTop: 8 }} onClick={() => {
+                            void api.revealFile(msg.id).catch(err => setPageError(String(err)));
+                          }}>在文件管理器中显示</Button>
+                        </div>}
                       </div>
                     </div>
 
                     <Button
                       size="small"
                       onClick={() => {
-                        void handleCopy(msg.text, "消息内容");
+                        void handleCopy(msg.file?.savedPath ?? msg.text, msg.file ? "文件路径" : "消息内容");
                       }}
                     >
-                      复制
+                      {msg.file ? "复制路径" : "复制"}
                     </Button>
                   </div>
                 ))}

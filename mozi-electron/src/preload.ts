@@ -65,6 +65,7 @@ const electronApi = {
         state: DeviceLinkStateView;
       }>,
     clearHistory: () => ipcRenderer.invoke(DEVICE_LINK_CHANNELS.clearHistory) as Promise<DeviceLinkStateView>,
+    revealFile: (id: string) => ipcRenderer.invoke(DEVICE_LINK_CHANNELS.revealFile, id) as Promise<void>,
     onEvent(listener: (event: DeviceLinkEvent) => void) {
       const handler = (_event: IpcRendererEvent, payload: unknown) => {
         if (isDeviceLinkEvent(payload)) listener(payload);

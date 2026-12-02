@@ -1,3 +1,4 @@
+import type { IncomingMessage, ServerResponse } from "node:http";
 export type DeviceLinkDirection = "incoming" | "outgoing";
 
 export type DeviceLinkErrorCode =
@@ -43,6 +44,7 @@ export interface DeviceLinkDiagnostic {
 }
 
 export interface DeviceLinkHandlers {
+  handleHttpRequest?: (req: IncomingMessage, res: ServerResponse) => boolean;
   onTextMessage?: (item: DeviceLinkTextItem, client?: DeviceLinkClientInfo) => void;
   onAudioFrame?: (pcm: Buffer, client: DeviceLinkClientInfo) => void;
   onClientConnected?: (client: DeviceLinkClientInfo) => void;

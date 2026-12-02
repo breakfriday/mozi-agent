@@ -5,6 +5,7 @@ export const DEVICE_LINK_CHANNELS = {
   openSettings: "device-link:open-settings",
   sendText: "device-link:send-text",
   clearHistory: "device-link:clear-history",
+  revealFile: "device-link:reveal-file",
   event: "device-link:event",
 } as const;
 
@@ -33,7 +34,18 @@ export interface DeviceLinkPeerView {
   readonly connectedAt: number;
 }
 
+export interface DeviceLinkUploadedFile {
+  readonly id: string;
+  readonly name: string;
+  readonly size: number;
+  readonly mime: string;
+  readonly savedPath: string;
+  readonly timestamp: number;
+  readonly remoteAddress: string;
+}
+
 export interface DeviceLinkMessageView {
+  readonly file?: DeviceLinkUploadedFile;
   readonly id: string;
   readonly direction: "incoming" | "outgoing";
   readonly text: string;
@@ -79,6 +91,7 @@ export interface DeviceLinkBridgeApi {
   openSettings(): Promise<boolean>;
   sendText(text: string): Promise<{ deliveredCount: number; state: DeviceLinkStateView }>;
   clearHistory(): Promise<DeviceLinkStateView>;
+  revealFile(id: string): Promise<void>;
   onEvent(listener: (event: DeviceLinkEvent) => void): () => void;
 }
 

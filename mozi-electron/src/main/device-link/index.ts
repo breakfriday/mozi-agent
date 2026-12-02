@@ -1,5 +1,8 @@
+import path from "node:path";
+import { DeviceLinkUploadService } from "./upload.service";
 import {
   ipcMain,
+  shell,
   type BrowserWindow,
   type IpcMainInvokeEvent,
   type WebContents,
@@ -8,6 +11,7 @@ import { createAgentLogger } from "../../../../shared/agent/logging";
 import {
   DEVICE_LINK_CHANNELS,
   type DeviceLinkEvent,
+  type DeviceLinkMessageView,
   type DeviceLinkSettingsSaveInput,
   type DeviceLinkStateView,
 } from "../../../../shared/device-link";
@@ -40,8 +44,17 @@ export function installDeviceLinkService({
   let settingsWindow: BrowserWindow | undefined;
   let lastError: string | undefined;
 
+  const workspace = path.resolve(process.env.MOZI_AGENT_CWD || path.join(userDataDir, "agent", "workspace"));
+  let fileRecords: DeviceLinkMessageView[] = [];
+  const uploads = new DeviceLinkUploadService(path.join(workspace, "upload"), undefined, (file) => {
+    fileRecords.unshift({ id: file.id, direction: "incoming", text: file.name, isLink: false,
+      timestamp: file.timestamp, remoteAddress: file.remoteAddress, file });
+    fileRecords = fileRecords.slice(0, 30);
+    broadcastState();
+  });
   const initial = store.get();
   const handlers: DeviceLinkHandlers = {
+    handleHttpRequest: (req, res) => uploads.handleRequest(req, res),
     onTextMessage: (item, client) => {
       log.info("device_link.text.received", {
         id: item.id,
@@ -80,7 +93,7 @@ export function installDeviceLinkService({
       lanAddresses: status.lanAddresses,
       wsEndpoints: status.wsEndpoints,
       connectedClients: status.connectedClients,
-      recentMessages: service.getHistory().slice(0, 30).map((item) => ({
+      recentMessages: [...fileRecords, ...service.getHistory().slice(0, 30).map((item) => ({
         id: item.id,
         direction: item.direction,
         text: item.text,
@@ -89,7 +102,7 @@ export function installDeviceLinkService({
         timestamp: item.timestamp,
         ...(item.clientId ? { clientId: item.clientId } : {}),
         ...(item.remoteAddress ? { remoteAddress: item.remoteAddress } : {}),
-      })),
+      }))].sort((a, b) => b.timestamp - a.timestamp).slice(0, 30),
       ...(lastError ? { lastError } : {}),
     };
   };
@@ -254,9 +267,18 @@ export function installDeviceLinkService({
     return { deliveredCount, state };
   });
 
+  ipcMain.handle(DEVICE_LINK_CHANNELS.revealFile, (event, id: unknown) => {
+    authorize(event);
+    const file = fileRecords.find(item => item.id === id)?.file;
+    if (!file) throw new Error("文件记录不存在或已清空");
+    // Resolve by server-owned record, never accept an arbitrary renderer path.
+    shell.showItemInFolder(file.savedPath);
+  });
+
   ipcMain.handle(DEVICE_LINK_CHANNELS.clearHistory, (event) => {
     authorize(event);
     service.clearHistory();
+    fileRecords = [];
     const state = buildStateView();
     broadcastState();
     return state;
@@ -274,6 +296,7 @@ export function installDeviceLinkService({
       ipcMain.removeHandler(DEVICE_LINK_CHANNELS.openSettings);
       ipcMain.removeHandler(DEVICE_LINK_CHANNELS.sendText);
       ipcMain.removeHandler(DEVICE_LINK_CHANNELS.clearHistory);
+      ipcMain.removeHandler(DEVICE_LINK_CHANNELS.revealFile);
       settingsWindow?.close();
       await service.dispose();
     },
