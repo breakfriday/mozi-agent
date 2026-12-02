@@ -4,9 +4,9 @@ import {
   BrowserFailure,
   isBrowserOperation,
   type BrowserCall,
-} from "../../../../../shared/browser";
+} from "../../../../../../shared/browser";
 
-import { BROWSER_GUIDELINES } from "./sessions/prompt/browser-guidelines";
+import { BROWSER_GUIDELINES } from "../sessions/prompt/browser-guidelines";
 
 export { BROWSER_GUIDELINES };
 
