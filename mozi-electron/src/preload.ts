@@ -73,7 +73,10 @@ const electronApi = {
       return () => ipcRenderer.removeListener(DEVICE_LINK_CHANNELS.event, handler);
     },
   },
-  app: { quit: () => ipcRenderer.send("app:quit") },
+  app: {
+    quit: () => ipcRenderer.send("app:quit"),
+    openUserDataDir: () => ipcRenderer.invoke("app:open-user-data") as Promise<boolean>,
+  },
   window: {
     openWindow: (payload: WindowCreatePayload) => ipcRenderer.invoke("window:open", payload) as Promise<boolean>,
     openTokenMonitor: (target: TokenMonitorTarget) => ipcRenderer.invoke("window:open-token-monitor", target) as Promise<boolean>,

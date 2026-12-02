@@ -27,6 +27,7 @@ export function createAgent(
       (state) => send({ protocolVersion: 1, kind: "provider.auth", state }),
       (providerId) =>
         send({ protocolVersion: 1, kind: "provider.catalog", providerId }),
+      true,
     );
     const application = new AgentApplication(
       store,

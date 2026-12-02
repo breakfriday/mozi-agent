@@ -40,7 +40,10 @@ export interface ElectronApi {
   particleSettings: import("./particles").ParticleSettingsApi;
   tts: import("./tts").TtsBridgeApi;
   deviceLink: import("./device-link").DeviceLinkBridgeApi;
-  app: { quit(): void };
+  app: {
+    quit(): void;
+    openUserDataDir(): Promise<boolean>;
+  };
   window: {
     openWindow(payload: WindowCreatePayload): Promise<boolean>;
     openTokenMonitor(target: TokenMonitorTarget): Promise<boolean>;

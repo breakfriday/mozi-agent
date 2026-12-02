@@ -6,7 +6,7 @@ const load = createLoader();
 const shared = load(path.resolve(__dirname, '../../../shared/browser.ts'));
 const { IpcServer } = load(path.resolve(__dirname, '../../src/agent/transport/ipc-server.ts'));
 const { AgentTransport } = load(path.resolve(__dirname, '../../src/main/agent/transport.ts'));
-const { createBrowserTool, BROWSER_GUIDELINES } = load(path.resolve(__dirname, '../../src/agent/runtime/pi/browser-tools.ts'));
+const { createBrowserTool, BROWSER_GUIDELINES } = load(path.resolve(__dirname, '../../src/agent/runtime/pi/tools/browser-tools.ts'));
 const scope = { sessionId: 'session', runId: 'run', toolCallId: 'tool' };
 const readResult = { kind: 'read', title: 'Article', url: 'https://example.com/article', content: 'Evidence', truncated: false };
 const context = (controller = new AbortController(), onProgress = () => {}) => ({ ...scope, signal: controller.signal, onProgress });

@@ -55,9 +55,13 @@ test('session factory appends only enabled tool rules to the actual Pi prompt', 
     assert.match(prompt, /外部资料/);
     assert.doesNotMatch(loader.getSystemPrompt(), /站内搜索流程/);
     if (webMode === 'browser') {
-      assert.equal(options.customTools.length, 1);
-      assert.ok(options.tools.includes(options.customTools[0].name));
-      for (const rule of options.customTools[0].promptGuidelines) {
+      assert.equal(options.customTools, undefined);
+      const browserExt = extensions.extensions.find(ext => ext.path === '<inline:mozi-browser>');
+      assert.ok(browserExt);
+      const registeredBrowserTool = browserExt.tools.get('mozi_browser')?.definition;
+      assert.ok(registeredBrowserTool);
+      assert.ok(options.tools.includes(registeredBrowserTool.name));
+      for (const rule of registeredBrowserTool.promptGuidelines) {
         assert.ok(prompt.includes(rule.trim()));
       }
       assert.equal(prompt.split('站内搜索流程：').length - 1, 1);
@@ -69,7 +73,8 @@ test('session factory appends only enabled tool rules to the actual Pi prompt', 
       assert.doesNotMatch(prompt, /(^|[^=])\bread \+ (url|target)/m);
       assert.doesNotMatch(prompt, /当前使用服务商原生联网模式/);
     } else {
-      assert.equal(options.customTools.length, 0);
+      assert.equal(options.customTools, undefined);
+      assert.ok(!extensions.extensions.some(ext => ext.path === '<inline:mozi-browser>'));
       assert.ok(!options.tools.includes('mozi_browser'));
       assert.match(prompt, /当前使用服务商原生联网模式/);
       assert.doesNotMatch(prompt, /站内搜索流程|inputVerified|filter=inputs/);

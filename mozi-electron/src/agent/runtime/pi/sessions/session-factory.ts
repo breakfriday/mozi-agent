@@ -6,6 +6,7 @@ import {
 import { registerExtension as registerSessionViewer } from "@hfrancisla/pi-session-viewer/dist/extension/index.js";
 import type {
   AgentSession,
+  ExtensionAPI,
   SessionManager,
   ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
@@ -14,7 +15,8 @@ import type { RuntimeSessionDescriptor } from "../../agent-runtime";
 import type { PiConfig, PiModelBinding } from "../types";
 import { failure } from "../../../errors";
 import type { BrowserCall } from "../../../../../../shared/browser";
-import { createBrowserTool } from "../browser-tools";
+import { createBrowserTool } from "../tools/browser-tools";
+import { createWordcraftTool, type WordcraftDeps } from "../tools/wordcraft-tools";
 import { collectToolGuidelines } from "./prompt/tool-guidelines";
 import {
   MOZI_SYSTEM_PROMPT,
@@ -31,6 +33,7 @@ export class PiSessionFactory {
     private readonly config: PiConfig,
     private readonly browser?: BrowserCall,
     private readonly configureAgent?: PiModelBinding["configureAgent"],
+    private readonly wordcraftDeps?: WordcraftDeps,
   ) {}
   async create(
     manager: SessionManager,
@@ -48,18 +51,22 @@ export class PiSessionFactory {
       "browser"
         ? this.browser
         : undefined;
+    const browserTool = browser
+      ? createBrowserTool(browser, descriptor.sessionId, () => {
+          const entries = manager.getEntries();
+          for (let i = entries.length - 1; i >= 0; i--) {
+            const run = parseRunEntry(entries[i]);
+            if (run) return run.runId;
+          }
+        })
+      : undefined;
+    const wordcraftTool = this.wordcraftDeps
+      ? createWordcraftTool(descriptor.cwd, this.wordcraftDeps)
+      : undefined;
     // This list is the single source for active custom tools and their prompt rules.
-    const customTools: ToolDefinition[] = browser
-      ? [
-          createBrowserTool(browser, descriptor.sessionId, () => {
-            const entries = manager.getEntries();
-            for (let i = entries.length - 1; i >= 0; i--) {
-              const run = parseRunEntry(entries[i]);
-              if (run) return run.runId;
-            }
-          }),
-        ]
-      : [];
+    const activeCustomTools = [browserTool, wordcraftTool].filter(
+      (tool): tool is ToolDefinition => Boolean(tool),
+    );
     const loader = new DefaultResourceLoader({
       cwd: descriptor.cwd,
       agentDir: piDir,
@@ -79,11 +86,33 @@ export class PiSessionFactory {
               openBrowser: () => {},
             }),
         },
+        ...(browserTool
+          ? [
+              {
+                name: "mozi-browser",
+                hidden: true,
+                factory: (pi: ExtensionAPI) => {
+                  pi.registerTool(browserTool);
+                },
+              },
+            ]
+          : []),
+        ...(wordcraftTool
+          ? [
+              {
+                name: "mozi-wordcraft",
+                hidden: true,
+                factory: (pi: ExtensionAPI) => {
+                  pi.registerTool(wordcraftTool);
+                },
+              },
+            ]
+          : []),
       ],
       systemPrompt: MOZI_SYSTEM_PROMPT,
       appendSystemPrompt: [
         browser ? BROWSER_WEB_GUIDELINES : PROVIDER_WEB_GUIDELINES,
-        ...collectToolGuidelines(customTools),
+        ...collectToolGuidelines(activeCustomTools),
       ],
     });
     await loader.reload();
@@ -101,9 +130,8 @@ export class PiSessionFactory {
         "bash",
         "edit",
         "write",
-        ...customTools.map((tool) => tool.name),
+        ...activeCustomTools.map((tool) => tool.name),
       ],
-      customTools,
     });
     (binding?.configureAgent ?? this.configureAgent)?.(
       session.agent,

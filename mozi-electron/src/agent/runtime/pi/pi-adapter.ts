@@ -8,16 +8,29 @@ import { createPiProviderManager } from "./providers/create-providers";
 import type { PiProviderManager } from "./providers/provider-manager";
 import { PiExecution } from "./sessions/execution";
 import type { BrowserCall } from "../../../../../shared/browser";
+import type { WordcraftDeps } from "./tools/wordcraft-tools";
 
 /** Application-facing runtime adapter; all SDK types stay inside this directory. */
 export class PiAdapter implements AgentRuntime, ModelCatalog {
   private readonly providers: PiProviderManager;
   private readonly store: PiSessionStore;
   private readonly factory: PiSessionFactory;
-  constructor(private readonly config: PiConfig, browser?: BrowserCall, emitAuth?: (state: import("../../../../../shared/agent").ProviderAuthState) => void, emitCatalog?: (providerId: string) => void) {
+  constructor(
+    private readonly config: PiConfig,
+    browser?: BrowserCall,
+    emitAuth?: (state: import("../../../../../shared/agent").ProviderAuthState) => void,
+    emitCatalog?: (providerId: string) => void,
+    wordcraft?: WordcraftDeps | boolean,
+  ) {
     this.providers = createPiProviderManager(config, !!browser, emitAuth, emitCatalog);
     this.store = new PiSessionStore(config);
-    this.factory = new PiSessionFactory(config, browser, this.providers.configureAgent);
+    const wordcraftDeps = wordcraft === true ? {} : wordcraft || undefined;
+    this.factory = new PiSessionFactory(
+      config,
+      browser,
+      this.providers.configureAgent,
+      wordcraftDeps,
+    );
   }
   startBackgroundWork() { this.providers.startBackgroundWork(); }
   refreshProviderModels(providerId: string) { return this.providers.refreshProviderModels(providerId); }

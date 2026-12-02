@@ -147,6 +147,11 @@ export function toolTarget(tool: RuntimeTool, homeDir: string): { kind: string; 
       const detail = firstLine(p(String(args.query ?? args.url ?? args.target ?? "")), 60);
       return { kind: action, target: detail, single: detail ? `${action} ${detail}` : action };
     }
+    case "wordcraft": {
+      const action = typeof args.action === "string" && args.action ? `wordcraft.${args.action}` : "wordcraft.preview";
+      const detail = firstLine(p(String(args.path ?? "")), 60);
+      return { kind: action, target: detail, single: detail ? `${action} ${detail}` : action };
+    }
     default:
       return { kind: tool.toolName, target: "", single: tool.toolName };
   }

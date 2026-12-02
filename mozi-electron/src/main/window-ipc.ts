@@ -1,4 +1,4 @@
-import { ipcMain, type IpcMainEvent, type IpcMainInvokeEvent } from "electron";
+import { app, ipcMain, shell, type IpcMainEvent, type IpcMainInvokeEvent } from "electron";
 import type { WindowState, OpenWindowOptions } from "../../../shared/electron-api";
 import type { WindowService } from "./services/window.service";
 import type { RendererEntry } from "../env_config.types";
@@ -19,6 +19,15 @@ export function registerWindowIpc(
   };
 
   ipcMain.on("app:quit", (event) => { if (senderWindow(event)) quit(); });
+  ipcMain.handle("app:open-user-data", async (event): Promise<boolean> => {
+    if (!senderWindow(event)) return false;
+    try {
+      const error = await shell.openPath(app.getPath("userData"));
+      return error === "";
+    } catch {
+      return false;
+    }
+  });
   ipcMain.on("window:minimize", (event) => senderWindow(event)?.minimize());
   ipcMain.on("window:close", (event) => senderWindow(event)?.close());
   ipcMain.handle("window:open", (event, payload: unknown): boolean => {

@@ -15,6 +15,17 @@ export const bridgeApi = {
   get available() {
     return Boolean(getElectronApi());
   },
+  app: {
+    quit() {
+      const api = getElectronApi();
+      if (!api) return false;
+      api.app.quit();
+      return true;
+    },
+    async openUserDataDir(): Promise<boolean> {
+      return getElectronApi()?.app.openUserDataDir?.() ?? false;
+    },
+  },
   window: {
     async openWindow(payload: WindowCreatePayload): Promise<boolean> {
       return getElectronApi()?.window.openWindow?.(payload) ?? false;
