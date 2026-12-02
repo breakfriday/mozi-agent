@@ -9,8 +9,8 @@ export const PROVIDER_DISPLAY_FILTER: ProviderDisplayFilter = [
   "antigravity",
   "openai",
   "deepseek",
-  // "google",
-  // "google-vertex",
+  "google",
+  "google-vertex",
   // "huggingface",
   //"kimi-coding",
 ] as const;

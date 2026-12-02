@@ -174,13 +174,14 @@ export class PiRuntimeFactory implements RuntimeFactory {
           : {}),
       });
     }
-    enforceOwnedAuth(runtime);
     for (const plugin of registry.all())
       plugin.validateRuntime?.(runtime, {
         cwd: paths.cwd,
         agentDir: path.join(paths.dataDir, "providers"),
         onInvalidGrant: () => context.onInvalidGrant(plugin.id),
       });
+    // Runtime hooks may re-register providers; gate the final composition too.
+    enforceOwnedAuth(runtime);
     for (const [id, credential] of Object.entries(credentials)) {
       if (
         credential.type === "api_key" &&
