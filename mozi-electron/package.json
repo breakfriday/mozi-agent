@@ -29,7 +29,7 @@
     "test:agent:lifecycle": "npm run build:agent && node tests/agent-lifecycle.smoke.cjs"
   },
   "dependencies": {
-    "@earendil-works/pi-coding-agent": "1.5.1",
+    "@earendil-works/pi-coding-agent": "1.7.0",
     "@hfrancisla/pi-session-viewer": "^0.5.3",
     "busboy": "^1.6.0",
     "electron-squirrel-startup": "^1.0.1",
