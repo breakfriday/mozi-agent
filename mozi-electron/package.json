@@ -1,7 +1,7 @@
 {
   "name": "mozi-electron",
   "productName": "mozi-electron",
-  "version": "0.1.17",
+  "version": "0.1.19",
   "description": "DualElectron desktop shell",
   "author": "breakhappy",
   "license": "UNLICENSED",
