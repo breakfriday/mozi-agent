@@ -43,9 +43,12 @@ export interface DeviceLinkDiagnostic {
   readonly detail?: Record<string, unknown>;
 }
 
+export type DeviceLinkAudioControlAction = "start" | "stop";
+
 export interface DeviceLinkHandlers {
   handleHttpRequest?: (req: IncomingMessage, res: ServerResponse) => boolean;
   onTextMessage?: (item: DeviceLinkTextItem, client?: DeviceLinkClientInfo) => void;
+  onAudioControl?: (action: DeviceLinkAudioControlAction, client: DeviceLinkClientInfo) => void;
   onAudioFrame?: (pcm: Buffer, client: DeviceLinkClientInfo) => void;
   onClientConnected?: (client: DeviceLinkClientInfo) => void;
   onClientDisconnected?: (client: DeviceLinkClientInfo, code: number) => void;

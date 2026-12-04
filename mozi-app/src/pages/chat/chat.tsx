@@ -4,6 +4,7 @@ import {
   MessagePrimitive,
   ThreadPrimitive,
   groupPartByType,
+  useAui,
 } from "@assistant-ui/react";
 import { MarkdownText } from "@/components/assistant-ui/elements/markdown-text";
 import {
@@ -24,13 +25,14 @@ import { SessionSwitcher } from "./sessions/SessionSwitcher";
 import { ToolCallCard } from "./tools/ToolCallCard";
 import { Reasoning, ReasoningRoot, ReasoningTrigger, ReasoningContent, ReasoningText } from "@/components/assistant-ui/elements/reasoning.aui";
 import styles from "./chat.module.css";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { RunUsageSummary, TokenMonitorButton } from "../angetTokenMonitor/UsageButtons";
 import { bridgeApi } from "@/runtime/bridge";
 import { createPageUrl } from "@/runtime/pageUrl";
 import { ariaKeymap, formatKeymap, getAction, useAction } from "@/config/action-config";
 import { messageKey as resolveMessageKey } from "@/agent/submissionState";
 import { useTtsStore } from "@/store/useTtsStore";
+import { useVoiceInputStore } from "@/store/useVoiceInputStore";
 
 const suggestions = [
   "检查播放器是否异常",
@@ -356,6 +358,124 @@ function DerivedContextBar() {
   );
 }
 
+function VoiceInputComposerBridge() {
+  const aui = useAui();
+  const voice = useVoiceInputStore((s) => s.voice);
+  const pendingAutoSendSessionId = useVoiceInputStore((s) => s.pendingAutoSendSessionId);
+  const dismissedErrorSessionId = useVoiceInputStore((s) => s.dismissedErrorSessionId);
+  const consumeAutoSend = useVoiceInputStore((s) => s.consumeAutoSend);
+  const dismissError = useVoiceInputStore((s) => s.dismissError);
+
+  const sessionTrackRef = useRef<{
+    sessionId: string;
+    basePrefix: string;
+    lastApplied: string;
+  } | null>(null);
+
+  useEffect(() => {
+    const sid = voice.sessionId;
+    if (!sid) return;
+
+    if (!sessionTrackRef.current || sessionTrackRef.current.sessionId !== sid) {
+      let existing: string;
+      try {
+        existing = aui.composer.getState().text ?? "";
+      } catch {
+        existing = "";
+      }
+      sessionTrackRef.current = {
+        sessionId: sid,
+        basePrefix: existing,
+        lastApplied: existing,
+      };
+    }
+
+    const track = sessionTrackRef.current;
+    if (voice.combinedText.length > 0 || track.lastApplied !== track.basePrefix) {
+      const nextText = `${track.basePrefix}${voice.combinedText}`;
+      if (nextText !== track.lastApplied) {
+        track.lastApplied = nextText;
+        try {
+          aui.composer.setText(nextText);
+        } catch {
+          // Ignore if composer is temporarily detached during session switch.
+        }
+      }
+    }
+  }, [aui, voice.sessionId, voice.combinedText]);
+
+  useEffect(() => {
+    if (!pendingAutoSendSessionId) return;
+    if (!consumeAutoSend(pendingAutoSendSessionId)) return;
+
+    try {
+      const composerState = aui.composer.getState();
+      const threadState = aui.thread.getState();
+      if (!threadState.isRunning && composerState.canSend && composerState.text.trim().length > 0) {
+        aui.composer.send();
+        sessionTrackRef.current = null;
+      }
+    } catch {
+      // Leave recognized draft in composer if auto-send cannot fire right now.
+    }
+  }, [aui, consumeAutoSend, pendingAutoSendSessionId]);
+
+  if (!bridgeApi.available) return null;
+
+  const isStreaming =
+    voice.status === "connecting" || voice.status === "listening" || voice.status === "finishing";
+  const currentErrorId = voice.sessionId ?? "__global__";
+  const showError =
+    voice.status === "error" &&
+    Boolean(voice.errorMessage) &&
+    dismissedErrorSessionId !== currentErrorId;
+
+  if (!isStreaming && !showError) return null;
+
+  const kb = (voice.audioBytes / 1024).toFixed(1);
+  const statusLabel =
+    voice.status === "connecting"
+      ? `声桥语音连接中… (${kb} KB)`
+      : voice.status === "finishing"
+        ? `声桥语音收尾定稿中… (${kb} KB)`
+        : `声桥语音实时转写中 · ${kb} KB`;
+
+  return (
+    <div
+      className={styles.voiceInputBanner}
+      role={showError ? "alert" : "status"}
+    >
+      <div className={styles.voiceInputStatus}>
+        <span
+          className={styles.voicePulseDot}
+          data-status={showError ? "error" : "active"}
+          aria-hidden="true"
+        />
+        <span>
+          {showError ? `语音输入异常：${voice.errorMessage}` : statusLabel}
+        </span>
+      </div>
+      <div className={styles.ttsErrorActions}>
+        <button
+          type="button"
+          onClick={() => void bridgeApi.deviceLink?.openSettings()}
+        >
+          互联语音配置 →
+        </button>
+        {showError && (
+          <button
+            type="button"
+            onClick={dismissError}
+            aria-label="关闭语音输入提示"
+          >
+            知道了
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
 function ChatThread({ onUsage }: { onUsage: (runId: string) => void }) {
   const viewportRef = useRef<HTMLDivElement>(null);
   const composerAreaRef = useRef<HTMLDivElement>(null);
@@ -477,6 +597,7 @@ function ChatThread({ onUsage }: { onUsage: (runId: string) => void }) {
           <ArrowDownOutlined />
         </ThreadPrimitive.ScrollToBottom>
         <ComposerPrimitive.Root className={styles.composer}>
+          <VoiceInputComposerBridge />
           <ComposerPrimitive.Input
             ref={inputRef}
             className={styles.input}

@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import {
   DEFAULT_DEVICE_LINK_CONFIG,
   DeviceLinkProtocolError,
+  type DeviceLinkAudioControlAction,
   type DeviceLinkClientInfo,
   type DeviceLinkTextItem,
 } from "./types";
@@ -39,6 +40,37 @@ function defaultTextId(nowMs: number): string {
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+export function parseAudioControlFrame(
+  raw: string | Buffer,
+  maxBytes: number = DEFAULT_DEVICE_LINK_CONFIG.maxTextBytes,
+): DeviceLinkAudioControlAction | undefined {
+  const byteLength = typeof raw === "string" ? Buffer.byteLength(raw, "utf8") : raw.byteLength;
+  if (byteLength === 0 || byteLength > maxBytes) return undefined;
+
+  const decoded = (typeof raw === "string" ? raw : raw.toString("utf8")).trim();
+  if (!decoded.startsWith("{") || !decoded.endsWith("}")) return undefined;
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(decoded);
+  } catch {
+    return undefined;
+  }
+  if (!isPlainRecord(parsed)) return undefined;
+
+  const frameType = typeof parsed.type === "string" ? parsed.type.trim().toLowerCase() : "";
+  if (frameType !== "audio_control") return undefined;
+
+  const action = typeof parsed.action === "string" ? parsed.action.trim().toLowerCase() : "";
+  if (action === "start" || action === "stop") {
+    return action;
+  }
+  throw new DeviceLinkProtocolError(
+    "INVALID_JSON",
+    `无效的 audio_control 动作: ${String(parsed.action)}`,
+  );
 }
 
 export function parseIncomingTextFrame(

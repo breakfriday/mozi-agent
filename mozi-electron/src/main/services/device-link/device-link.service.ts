@@ -81,6 +81,7 @@ export class DeviceLinkService {
       },
       {
         onTextFrame: (item, client) => this.acceptIncomingText(item, client),
+        onAudioControl: (action, client) => this.handlers.onAudioControl?.(action, client),
         onBinaryFrame: (chunk, client) => this.handlers.onAudioFrame?.(chunk, client),
         onClientConnected: (client) => this.handlers.onClientConnected?.(client),
         onClientDisconnected: (client, code) => this.handlers.onClientDisconnected?.(client, code),

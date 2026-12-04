@@ -1,5 +1,5 @@
+import { randomUUID } from "node:crypto";
 import path from "node:path";
-import { DeviceLinkUploadService } from "./upload.service";
 import {
   ipcMain,
   shell,
@@ -9,28 +9,62 @@ import {
 } from "electron";
 import { createAgentLogger } from "../../../../shared/agent/logging";
 import {
+  DEFAULT_DEVICE_LINK_VOICE_INPUT_STATE,
   DEVICE_LINK_CHANNELS,
   type DeviceLinkEvent,
   type DeviceLinkMessageView,
   type DeviceLinkSettingsSaveInput,
   type DeviceLinkStateView,
+  type DeviceLinkVoiceInputState,
 } from "../../../../shared/device-link";
 import type { RendererEntry } from "../../env_config.types";
 import {
   DeviceLinkService,
+  type DeviceLinkClientInfo,
   type DeviceLinkConfig,
   type DeviceLinkHandlers,
 } from "../services/device-link";
+import {
+  VolcengineRealtimeAsrService,
+  type VolcengineRealtimeAsrConfig,
+  type VolcengineRealtimeAsrDependencies,
+  type VolcengineRealtimeAsrSession,
+} from "../services/volcengine";
 import type { WindowService } from "../services/window.service";
+import { DeviceLinkAsrSettingsStore } from "./asr-settings";
 import { DeviceLinkSettingsStore } from "./settings";
+import { DeviceLinkUploadService } from "./upload.service";
 
 const log = createAgentLogger("main");
+
+/** 显式发送了 audio_control:start 时的异常断流保护超时（防手机强退未发 stop）。 */
+const EXPLICIT_STREAM_IDLE_TIMEOUT_MS = 15_000;
+/** 未发控制帧、仅靠裸 PCM 自动开启时的静默收尾超时。 */
+const IMPLICIT_STREAM_IDLE_TIMEOUT_MS = 2_000;
+/** 音频收流字节进度向渲染进程推送的节流间隔。 */
+const AUDIO_PROGRESS_THROTTLE_MS = 150;
+
+interface ActiveAudioStreamCapture {
+  localSessionId: string;
+  clientId: string;
+  remoteAddress: string;
+  explicitControl: boolean;
+  finishing: boolean;
+  asrSession?: VolcengineRealtimeAsrSession;
+  idleTimer?: ReturnType<typeof setTimeout>;
+  progressTimer?: ReturnType<typeof setTimeout>;
+}
 
 export interface InstallDeviceLinkServiceOptions {
   windows: Pick<WindowService, "createWindow" | "getWindowForWebContents">;
   entry: RendererEntry;
   userDataDir: string;
   createService?: (config: DeviceLinkConfig, handlers: DeviceLinkHandlers) => DeviceLinkService;
+  asrDependencies?: Omit<VolcengineRealtimeAsrDependencies, "onDiagnostic">;
+  audioIdleTimeouts?: {
+    explicitMs?: number;
+    implicitMs?: number;
+  };
 }
 
 export function installDeviceLinkService({
@@ -38,20 +72,262 @@ export function installDeviceLinkService({
   entry,
   userDataDir,
   createService,
+  asrDependencies,
+  audioIdleTimeouts,
 }: InstallDeviceLinkServiceOptions) {
   const store = new DeviceLinkSettingsStore(userDataDir);
+  const asrStore = new DeviceLinkAsrSettingsStore(userDataDir);
   const subscribers = new Set<WebContents>();
   let settingsWindow: BrowserWindow | undefined;
   let lastError: string | undefined;
 
-  const workspace = path.resolve(process.env.MOZI_AGENT_CWD || path.join(userDataDir, "agent", "workspace"));
+  const explicitIdleMs = audioIdleTimeouts?.explicitMs ?? EXPLICIT_STREAM_IDLE_TIMEOUT_MS;
+  const implicitIdleMs = audioIdleTimeouts?.implicitMs ?? IMPLICIT_STREAM_IDLE_TIMEOUT_MS;
+
+  const asrService = new VolcengineRealtimeAsrService(asrStore.toRealtimeAsrConfig(), {
+    ...asrDependencies,
+    onDiagnostic: (diag) => {
+      log[diag.level](diag.name, undefined, diag.detail);
+    },
+  });
+
+  let activeCapture: ActiveAudioStreamCapture | undefined;
+  let voiceState: DeviceLinkVoiceInputState = { ...DEFAULT_DEVICE_LINK_VOICE_INPUT_STATE };
+
+  const workspace = path.resolve(
+    process.env.MOZI_AGENT_CWD || path.join(userDataDir, "agent", "workspace"),
+  );
   let fileRecords: DeviceLinkMessageView[] = [];
   const uploads = new DeviceLinkUploadService(path.join(workspace, "upload"), undefined, (file) => {
-    fileRecords.unshift({ id: file.id, direction: "incoming", text: file.name, isLink: false,
-      timestamp: file.timestamp, remoteAddress: file.remoteAddress, file });
+    fileRecords.unshift({
+      id: file.id,
+      direction: "incoming",
+      text: file.name,
+      isLink: false,
+      timestamp: file.timestamp,
+      remoteAddress: file.remoteAddress,
+      file,
+    });
     fileRecords = fileRecords.slice(0, 30);
     broadcastState();
   });
+
+  const sendToSubscribers = (payload: DeviceLinkEvent): void => {
+    if (subscribers.size === 0) return;
+    for (const target of subscribers) {
+      if (target.isDestroyed()) {
+        subscribers.delete(target);
+        continue;
+      }
+      target.send(DEVICE_LINK_CHANNELS.event, payload);
+    }
+  };
+
+  const emitVoiceEvent = (isSessionFinal = false): void => {
+    sendToSubscribers({
+      type: "voiceInput",
+      voice: { ...voiceState },
+      autoSendToChat: asrStore.getSettings().autoSendToChat,
+      ...(isSessionFinal ? { isSessionFinal: true } : {}),
+    });
+  };
+
+  const clearCaptureTimers = (capture: ActiveAudioStreamCapture): void => {
+    if (capture.idleTimer) {
+      clearTimeout(capture.idleTimer);
+      capture.idleTimer = undefined;
+    }
+    if (capture.progressTimer) {
+      clearTimeout(capture.progressTimer);
+      capture.progressTimer = undefined;
+    }
+  };
+
+  const scheduleIdleStop = (capture: ActiveAudioStreamCapture): void => {
+    if (capture.finishing) return;
+    if (capture.idleTimer) clearTimeout(capture.idleTimer);
+    const timeoutMs = capture.explicitControl ? explicitIdleMs : implicitIdleMs;
+    capture.idleTimer = setTimeout(() => {
+      if (activeCapture === capture && !capture.finishing) {
+        log.info("device_link.audio.idle_timeout", {
+          clientId: capture.clientId,
+          explicit: String(capture.explicitControl),
+        });
+        finishAudioCapture(capture);
+      }
+    }, timeoutMs);
+    capture.idleTimer.unref?.();
+  };
+
+  const scheduleProgressBroadcast = (capture: ActiveAudioStreamCapture): void => {
+    if (capture.progressTimer) return;
+    capture.progressTimer = setTimeout(() => {
+      capture.progressTimer = undefined;
+      if (activeCapture === capture) {
+        emitVoiceEvent(false);
+      }
+    }, AUDIO_PROGRESS_THROTTLE_MS);
+    capture.progressTimer.unref?.();
+  };
+
+  const finishAudioCapture = (capture: ActiveAudioStreamCapture): void => {
+    if (capture.finishing) return;
+    capture.finishing = true;
+    clearCaptureTimers(capture);
+
+    if (capture.asrSession?.active) {
+      voiceState = {
+        ...voiceState,
+        status: "finishing",
+        updatedAt: Date.now(),
+      };
+      emitVoiceEvent(false);
+      capture.asrSession.finish();
+      return;
+    }
+
+    if (activeCapture === capture) {
+      activeCapture = undefined;
+    }
+    if (voiceState.status !== "error") {
+      voiceState = {
+        ...voiceState,
+        status: "idle",
+        updatedAt: Date.now(),
+      };
+    }
+    emitVoiceEvent(false);
+    broadcastState();
+  };
+
+  const cancelActiveAudioCapture = (): void => {
+    const current = activeCapture;
+    if (!current) return;
+    activeCapture = undefined;
+    clearCaptureTimers(current);
+    current.asrSession?.cancel();
+    voiceState = {
+      ...voiceState,
+      status: "idle",
+      updatedAt: Date.now(),
+    };
+    emitVoiceEvent(false);
+  };
+
+  const beginAudioCapture = (client: DeviceLinkClientInfo, explicitControl: boolean): ActiveAudioStreamCapture => {
+    // 若上一轮正处于 finishing 等待尾包且同一客户端又发起了新一轮录音，先安全释放上一轮占用
+    if (activeCapture && activeCapture.finishing) {
+      clearCaptureTimers(activeCapture);
+      activeCapture = undefined;
+    }
+
+    const localSessionId = `voice_${randomUUID().slice(0, 8)}`;
+    const capture: ActiveAudioStreamCapture = {
+      localSessionId,
+      clientId: client.clientId,
+      remoteAddress: client.remoteAddress,
+      explicitControl,
+      finishing: false,
+    };
+    activeCapture = capture;
+
+    const currentAsrSettings = asrStore.getSettings();
+    voiceState = {
+      status: currentAsrSettings.enabled ? "connecting" : "listening",
+      sessionId: localSessionId,
+      clientId: client.clientId,
+      remoteAddress: client.remoteAddress,
+      audioBytes: 0,
+      audioDurationMs: 0,
+      completedText: "",
+      partialText: "",
+      combinedText: "",
+      updatedAt: Date.now(),
+    };
+
+    log.info("device_link.audio.started", {
+      sessionId: localSessionId,
+      clientId: client.clientId,
+      asrEnabled: String(currentAsrSettings.enabled),
+    });
+
+    if (currentAsrSettings.enabled) {
+      asrService.configure(asrStore.toRealtimeAsrConfig());
+      const session = asrService.startSession({
+        onStarted: ({ logId }) => {
+          if (activeCapture !== capture) return;
+          voiceState = {
+            ...voiceState,
+            status: capture.finishing ? "finishing" : "listening",
+            ...(logId ? { logId } : {}),
+            updatedAt: Date.now(),
+          };
+          emitVoiceEvent(false);
+        },
+        onTranscript: (update) => {
+          if (voiceState.sessionId !== localSessionId) return;
+          voiceState = {
+            ...voiceState,
+            status: capture.finishing ? "finishing" : "listening",
+            completedText: update.completedText,
+            partialText: update.partialText,
+            combinedText: update.combinedText,
+            audioDurationMs: update.audioDurationMs,
+            ...(update.logId ? { logId: update.logId } : {}),
+            updatedAt: Date.now(),
+          };
+          emitVoiceEvent(false);
+        },
+        onComplete: (res) => {
+          clearCaptureTimers(capture);
+          if (activeCapture === capture) {
+            activeCapture = undefined;
+          }
+          if (voiceState.sessionId !== localSessionId) return;
+          voiceState = {
+            ...voiceState,
+            status: "idle",
+            completedText: res.completedText,
+            partialText: "",
+            combinedText: res.combinedText,
+            audioDurationMs: Math.max(voiceState.audioDurationMs, res.audioDurationMs),
+            ...(res.logId ? { logId: res.logId } : {}),
+            updatedAt: Date.now(),
+          };
+          emitVoiceEvent(true);
+          broadcastState();
+        },
+        onError: (err) => {
+          if (voiceState.sessionId !== localSessionId) return;
+          capture.asrSession = undefined;
+          voiceState = {
+            ...voiceState,
+            status: "error",
+            errorCode: err.code,
+            errorMessage: err.message,
+            ...(err.logId ? { logId: err.logId } : {}),
+            updatedAt: Date.now(),
+          };
+          if (capture.finishing && activeCapture === capture) {
+            clearCaptureTimers(capture);
+            activeCapture = undefined;
+          }
+          emitVoiceEvent(false);
+          broadcastState();
+        },
+      });
+
+      if (session.active) {
+        capture.asrSession = session;
+      }
+    }
+
+    scheduleIdleStop(capture);
+    emitVoiceEvent(false);
+    broadcastState();
+    return capture;
+  };
+
   const initial = store.get();
   const handlers: DeviceLinkHandlers = {
     handleHttpRequest: (req, res) => uploads.handleRequest(req, res),
@@ -63,10 +339,52 @@ export function installDeviceLinkService({
       });
       broadcastState();
     },
+    onAudioControl: (action, client) => {
+      if (action === "start") {
+        if (activeCapture && !activeCapture.finishing) {
+          if (activeCapture.clientId === client.clientId) {
+            activeCapture.explicitControl = true;
+            scheduleIdleStop(activeCapture);
+          }
+          return;
+        }
+        beginAudioCapture(client, true);
+        return;
+      }
+
+      if (action === "stop" && activeCapture && activeCapture.clientId === client.clientId) {
+        finishAudioCapture(activeCapture);
+      }
+    },
+    onAudioFrame: (pcm, client) => {
+      if (pcm.byteLength === 0) return;
+
+      if (activeCapture && !activeCapture.finishing && activeCapture.clientId !== client.clientId) {
+        // 多设备连接时采用先占互斥，忽略其他设备并发音频帧避免混流
+        return;
+      }
+
+      const capture =
+        activeCapture && !activeCapture.finishing && activeCapture.clientId === client.clientId
+          ? activeCapture
+          : beginAudioCapture(client, false);
+
+      voiceState = {
+        ...voiceState,
+        audioBytes: voiceState.audioBytes + pcm.byteLength,
+        updatedAt: Date.now(),
+      };
+      capture.asrSession?.writePcm(pcm);
+      scheduleIdleStop(capture);
+      scheduleProgressBroadcast(capture);
+    },
     onClientConnected: () => {
       broadcastState();
     },
-    onClientDisconnected: () => {
+    onClientDisconnected: (client) => {
+      if (activeCapture && activeCapture.clientId === client.clientId) {
+        finishAudioCapture(activeCapture);
+      }
       broadcastState();
     },
     onDiagnostic: (diag) => {
@@ -93,16 +411,27 @@ export function installDeviceLinkService({
       lanAddresses: status.lanAddresses,
       wsEndpoints: status.wsEndpoints,
       connectedClients: status.connectedClients,
-      recentMessages: [...fileRecords, ...service.getHistory().slice(0, 30).map((item) => ({
-        id: item.id,
-        direction: item.direction,
-        text: item.text,
-        isLink: item.isLink,
-        ...(item.url ? { url: item.url } : {}),
-        timestamp: item.timestamp,
-        ...(item.clientId ? { clientId: item.clientId } : {}),
-        ...(item.remoteAddress ? { remoteAddress: item.remoteAddress } : {}),
-      }))].sort((a, b) => b.timestamp - a.timestamp).slice(0, 30),
+      recentMessages: [
+        ...fileRecords,
+        ...service
+          .getHistory()
+          .slice(0, 30)
+          .map((item) => ({
+            id: item.id,
+            direction: item.direction,
+            text: item.text,
+            isLink: item.isLink,
+            ...(item.url ? { url: item.url } : {}),
+            timestamp: item.timestamp,
+            ...(item.clientId ? { clientId: item.clientId } : {}),
+            ...(item.remoteAddress ? { remoteAddress: item.remoteAddress } : {}),
+          })),
+      ]
+        .sort((a, b) => b.timestamp - a.timestamp)
+        .slice(0, 30),
+      asrSettings: asrStore.getSettings(),
+      asrCredentials: asrStore.getCredentialStatus(),
+      voiceInput: { ...voiceState },
       ...(lastError ? { lastError } : {}),
     };
   };
@@ -115,20 +444,13 @@ export function installDeviceLinkService({
     });
   };
 
-  const broadcastState = (): void => {
+  function broadcastState(): void {
     if (subscribers.size === 0) return;
-    const payload: DeviceLinkEvent = {
+    sendToSubscribers({
       type: "stateChanged",
       state: buildStateView(),
-    };
-    for (const target of subscribers) {
-      if (target.isDestroyed()) {
-        subscribers.delete(target);
-        continue;
-      }
-      target.send(DEVICE_LINK_CHANNELS.event, payload);
-    }
-  };
+    });
+  }
 
   const authorize = (event: IpcMainInvokeEvent): BrowserWindow => {
     if (event.senderFrame !== event.sender.mainFrame) {
@@ -144,6 +466,9 @@ export function installDeviceLinkService({
 
   const applyEnabled = async (enabled: boolean): Promise<DeviceLinkStateView> => {
     if (!enabled) {
+      if (activeCapture) {
+        finishAudioCapture(activeCapture);
+      }
       await service.stop();
       store.setEnabled(false);
       lastError = undefined;
@@ -178,6 +503,9 @@ export function installDeviceLinkService({
 
     if (!shouldRun) {
       if (wasRunning) {
+        if (activeCapture) {
+          finishAudioCapture(activeCapture);
+        }
         await service.stop();
       }
       store.setEnabled(false);
@@ -205,6 +533,37 @@ export function installDeviceLinkService({
     return view;
   };
 
+  const saveAsrSettings = (rawInput: unknown): DeviceLinkStateView => {
+    const saved = asrStore.save(rawInput);
+    const runtimeCfg: VolcengineRealtimeAsrConfig = asrStore.toRealtimeAsrConfig();
+    asrService.configure(runtimeCfg);
+
+    // 若用户刚刚补填了有效的 API Key 或关闭了 ASR 开关，清除之前遗留的 UNCONFIGURED 错误提示
+    if (
+      voiceState.status === "error" &&
+      (!saved.settings.enabled ||
+        (voiceState.errorCode === "UNCONFIGURED" && saved.credentials.configured))
+    ) {
+      voiceState = {
+        ...voiceState,
+        status: activeCapture ? "listening" : "idle",
+        errorCode: undefined,
+        errorMessage: undefined,
+        updatedAt: Date.now(),
+      };
+      emitVoiceEvent(false);
+    }
+
+    if (!saved.settings.enabled && activeCapture?.asrSession?.active) {
+      activeCapture.asrSession.cancel();
+      activeCapture.asrSession = undefined;
+    }
+
+    const view = buildStateView();
+    broadcastState();
+    return view;
+  };
+
   const openSettings = (): void => {
     const destination: RendererEntry =
       entry.type === "file"
@@ -219,8 +578,8 @@ export function installDeviceLinkService({
     const existing = settingsWindow;
     settingsWindow = windows.createWindow("device-link-settings", destination, {
       title: "互联服务配置",
-      width: 840,
-      height: 760,
+      width: 860,
+      height: 820,
       minWidth: 660,
       minHeight: 600,
     });
@@ -250,6 +609,11 @@ export function installDeviceLinkService({
     return saveAndApply(input);
   });
 
+  ipcMain.handle(DEVICE_LINK_CHANNELS.saveAsrSettings, (event, input: unknown) => {
+    authorize(event);
+    return saveAsrSettings(input);
+  });
+
   ipcMain.handle(DEVICE_LINK_CHANNELS.openSettings, (event) => {
     authorize(event);
     openSettings();
@@ -269,9 +633,8 @@ export function installDeviceLinkService({
 
   ipcMain.handle(DEVICE_LINK_CHANNELS.revealFile, (event, id: unknown) => {
     authorize(event);
-    const file = fileRecords.find(item => item.id === id)?.file;
+    const file = fileRecords.find((item) => item.id === id)?.file;
     if (!file) throw new Error("文件记录不存在或已清空");
-    // Resolve by server-owned record, never accept an arbitrary renderer path.
     shell.showItemInFolder(file.savedPath);
   });
 
@@ -289,10 +652,13 @@ export function installDeviceLinkService({
     start: () => applyEnabled(true),
     stop: () => applyEnabled(false),
     async dispose() {
+      cancelActiveAudioCapture();
+      asrService.dispose();
       subscribers.clear();
       ipcMain.removeHandler(DEVICE_LINK_CHANNELS.getState);
       ipcMain.removeHandler(DEVICE_LINK_CHANNELS.setEnabled);
       ipcMain.removeHandler(DEVICE_LINK_CHANNELS.saveSettings);
+      ipcMain.removeHandler(DEVICE_LINK_CHANNELS.saveAsrSettings);
       ipcMain.removeHandler(DEVICE_LINK_CHANNELS.openSettings);
       ipcMain.removeHandler(DEVICE_LINK_CHANNELS.sendText);
       ipcMain.removeHandler(DEVICE_LINK_CHANNELS.clearHistory);

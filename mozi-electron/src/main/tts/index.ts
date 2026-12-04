@@ -116,6 +116,7 @@ export function installTtsService({
     }
 
     const baseOpts = store.defaultStreamOptions();
+    tts.configure(store.toVolcengineConfig());
     const stream = tts.startStream(
       {
         ...baseOpts,

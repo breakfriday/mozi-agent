@@ -214,3 +214,45 @@ test("DeviceLinkService supports port reconfiguration and cleans up unresponsive
   }
 });
 
+test("DeviceLinkService routes HarmonyOS audio_control start/stop frames without polluting text history or relaying", async () => {
+  const controls = [];
+  const texts = [];
+  const service = new DeviceLinkService(
+    { host: "127.0.0.1", port: 0, path: "/" },
+    {
+      onAudioControl: (action, client) => controls.push({ action, clientId: client.clientId }),
+      onTextMessage: (item) => texts.push(item),
+    },
+  );
+
+  const status = await service.start();
+  try {
+    const wsUrl = `ws://127.0.0.1:${status.port}/`;
+    const phoneA = await connectWs(wsUrl);
+    const phoneB = await connectWs(wsUrl);
+
+    let relayedToB = false;
+    phoneB.on("message", () => {
+      relayedToB = true;
+    });
+
+    phoneA.send(
+      JSON.stringify({ type: "audio_control", action: "start", sampleRate: 16000, channels: 1, bits: 16 }),
+    );
+    phoneA.send(JSON.stringify({ type: "audio_control", action: "stop" }));
+    await new Promise((r) => setTimeout(r, 40));
+
+    assert.equal(controls.length, 2);
+    assert.equal(controls[0].action, "start");
+    assert.equal(controls[1].action, "stop");
+    assert.equal(texts.length, 0);
+    assert.equal(service.getHistory().length, 0);
+    assert.equal(relayedToB, false);
+
+    phoneA.close();
+    phoneB.close();
+  } finally {
+    await service.dispose();
+  }
+});
+

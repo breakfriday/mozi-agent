@@ -6,12 +6,14 @@ import { WebSocket, WebSocketServer, type RawData } from "ws";
 import {
   extractRequestPathname,
   normalizeWsPath,
+  parseAudioControlFrame,
   parseIncomingTextFrame,
   serializeOutgoingTextFrame,
 } from "./protocol";
 import {
   DEFAULT_DEVICE_LINK_CONFIG,
   DeviceLinkProtocolError,
+  type DeviceLinkAudioControlAction,
   type DeviceLinkClientInfo,
   type DeviceLinkDiagnostic,
   type DeviceLinkTextItem,
@@ -25,6 +27,7 @@ interface TrackedClient {
 
 export interface DeviceLinkWsCallbacks {
   onTextFrame?: (item: DeviceLinkTextItem, client: DeviceLinkClientInfo) => void;
+  onAudioControl?: (action: DeviceLinkAudioControlAction, client: DeviceLinkClientInfo) => void;
   onBinaryFrame?: (chunk: Buffer, client: DeviceLinkClientInfo) => void;
   onClientConnected?: (client: DeviceLinkClientInfo) => void;
   onClientDisconnected?: (client: DeviceLinkClientInfo, code: number) => void;
@@ -233,6 +236,11 @@ export class DeviceLinkWsService {
       }
 
       try {
+        const audioControl = parseAudioControlFrame(buf, this.maxTextBytes);
+        if (audioControl) {
+          this.callbacks.onAudioControl?.(audioControl, info);
+          return;
+        }
         const parsed = parseIncomingTextFrame(buf, {
           maxBytes: this.maxTextBytes,
           client: info,

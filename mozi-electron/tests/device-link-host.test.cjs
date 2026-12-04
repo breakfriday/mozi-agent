@@ -1,10 +1,12 @@
 const assert = require("node:assert/strict");
 const { EventEmitter } = require("node:events");
 const fs = require("node:fs");
+const http = require("node:http");
 const net = require("node:net");
 const os = require("node:os");
 const path = require("node:path");
 const test = require("node:test");
+const { WebSocket, WebSocketServer } = require("ws");
 const createLoader = require("./helpers/load-ts.cjs");
 
 function findFreePort() {
@@ -174,6 +176,134 @@ test("installDeviceLinkService defaults to disabled, persists port/path, toggles
     await controller2.dispose();
   } finally {
     await controller.dispose();
+    h.cleanup();
+  }
+});
+
+test("installDeviceLinkService bridges HarmonyOS WS PCM audio stream through Realtime ASR to renderer voiceInput events", async () => {
+  // 1. Spin up mock Volcengine Realtime ASR server
+  const asrWss = new WebSocketServer({ noServer: true });
+  const asrHttp = http.createServer();
+  asrHttp.on("upgrade", (req, socket, head) => {
+    assert.equal(req.headers["x-api-key"], "doubao-secret-01");
+    asrWss.handleUpgrade(req, socket, head, (ws) => asrWss.emit("connection", ws, req));
+  });
+  await new Promise((resolve) => asrHttp.listen(0, "127.0.0.1", resolve));
+  const asrPort = asrHttp.address().port;
+
+  asrWss.on("connection", (ws) => {
+    ws.on("message", (raw) => {
+      const evt = JSON.parse(raw.toString("utf8"));
+      if (evt.type === "session.create") {
+        ws.send(JSON.stringify({ type: "session.created", session: { id: "s_e2e_1" } }));
+      } else if (evt.type === "input_audio_buffer.append") {
+        ws.send(
+          JSON.stringify({
+            type: "conversation.item.input_audio_transcription.partial",
+            item_id: "utt_1",
+            partial_transcript: "你好墨子",
+            usage: { type: "duration", audio_duration_ms: 600 },
+          }),
+        );
+      } else if (evt.type === "session.close") {
+        ws.send(
+          JSON.stringify({
+            type: "conversation.item.input_audio_transcription.completed",
+            item_id: "utt_1",
+            transcript: "你好墨子，链路已打通。",
+            usage: { type: "duration", audio_duration_ms: 1200 },
+          }),
+        );
+        ws.send(JSON.stringify({ type: "session.closed" }));
+      }
+    });
+  });
+
+  const h = createHarness();
+  const freePort = await findFreePort();
+  const controller = h.installDeviceLinkService({
+    windows: h.windows,
+    entry: { type: "url", url: "http://127.0.0.1:5173/mozi_app/" },
+    userDataDir: h.tempDir,
+  });
+
+  try {
+    // 2. Save Doubao ASR settings & secret key (verify 0600 permissions & no secret leakage)
+    const afterAsrSave = await h.invoke(h.DEVICE_LINK_CHANNELS.saveAsrSettings, {
+      settings: {
+        enabled: true,
+        endpoint: `ws://127.0.0.1:${asrPort}/api/v3/speech-to-text/realtime`,
+        delay: "low",
+        silenceDurationMs: 600,
+        autoSendToChat: true,
+      },
+      apiKey: "doubao-secret-01",
+    });
+    assert.equal(afterAsrSave.asrCredentials.configured, true);
+    assert.equal("apiKey" in afterAsrSave.asrCredentials, false);
+    if (process.platform !== "win32") {
+      const mode = fs.statSync(path.join(h.tempDir, "asr-auth.json")).mode & 0o777;
+      assert.equal(mode, 0o600);
+    }
+
+    // 3. Start Device Link WS server & connect HarmonyOS client
+    await h.invoke(h.DEVICE_LINK_CHANNELS.saveSettings, { port: freePort, path: "/" });
+    const runningState = await h.invoke(h.DEVICE_LINK_CHANNELS.setEnabled, true);
+    assert.equal(runningState.running, true);
+
+    const hmPhone = await new Promise((resolve, reject) => {
+      const ws = new WebSocket(`ws://127.0.0.1:${freePort}/`);
+      ws.once("open", () => resolve(ws));
+      ws.once("error", reject);
+    });
+
+    const finalVoiceEventPromise = new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("Timed out waiting for final voiceInput IPC event")), 3000);
+      const check = () => {
+        const match = h.trustedSender.sent.find(
+          (item) =>
+            item.channel === h.DEVICE_LINK_CHANNELS.event &&
+            item.payload.type === "voiceInput" &&
+            item.payload.isSessionFinal === true,
+        );
+        if (match) {
+          clearTimeout(timer);
+          resolve(match.payload);
+          return true;
+        }
+        return false;
+      };
+      const origSend = h.trustedSender.send.bind(h.trustedSender);
+      h.trustedSender.send = (channel, payload) => {
+        origSend(channel, payload);
+        check();
+      };
+    });
+
+    // 4. Simulate HarmonyOS app start capture -> stream 16kHz PCM -> stop capture
+    hmPhone.send(JSON.stringify({ type: "audio_control", action: "start", sampleRate: 16000, channels: 1, bits: 16 }));
+    hmPhone.send(Buffer.alloc(1600, 0x05), { binary: true });
+    await new Promise((r) => setTimeout(r, 50));
+    hmPhone.send(JSON.stringify({ type: "audio_control", action: "stop" }));
+
+    const finalPayload = await finalVoiceEventPromise;
+    assert.equal(finalPayload.autoSendToChat, true);
+    assert.equal(finalPayload.voice.status, "idle");
+    assert.equal(finalPayload.voice.audioBytes, 1600);
+    assert.equal(finalPayload.voice.combinedText, "你好墨子，链路已打通。");
+
+    const partialEvent = h.trustedSender.sent.find(
+      (item) =>
+        item.channel === h.DEVICE_LINK_CHANNELS.event &&
+        item.payload.type === "voiceInput" &&
+        item.payload.voice.partialText === "你好墨子",
+    );
+    assert.ok(partialEvent, "Expected incremental partial voiceInput IPC event");
+
+    hmPhone.close();
+  } finally {
+    await controller.dispose();
+    await new Promise((res) => asrWss.close(() => asrHttp.close(res)));
     h.cleanup();
   }
 });

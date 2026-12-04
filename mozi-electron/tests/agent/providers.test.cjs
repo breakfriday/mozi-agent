@@ -20,6 +20,43 @@ const custom = (name = 'custom', apiKey = 'fixture-only-key') => ({ providerId: 
   models: [{ id: 'model', name: 'A Model', contextWindow: 32768, maxTokens: 4096, reasoning: false, vision: false }],
 });
 
+test('Google supplements Gemini 4 without dropping builtins or overriding saved models', async t => {
+  const f = await fixture(t);
+  t.after(() => f.manager.dispose());
+  const ids = ['gemini-4-neon', 'gemini-4-carbon', 'gemini-4-hydrogen'];
+  const google = (await f.manager.listProviders()).find(p => p.id === 'google');
+  assert.ok(google.models.some(m => m.id === 'gemini-4-argon'));
+  assert.equal(google.api, 'google-generative-ai');
+  assert.equal(google.configured, false);
+  for (const id of ids) {
+    const matches = google.models.filter(m => m.id === id);
+    assert.equal(matches.length, 1);
+    assert.equal(matches[0].contextWindow, 1048576);
+    assert.equal(matches[0].maxTokens, 65536);
+    assert.equal(matches[0].reasoning, true);
+    assert.ok(matches[0].thinkingLevels.includes('high'));
+  }
+  await f.manager.saveProvider({ providerId: 'google', apiKey: 'fixture-google-key',
+    baseUrl: 'https://google-proxy.example/v1beta', models: [
+      { id: 'gemini-4-neon', name: 'My Neon', contextWindow: 32000, maxTokens: 4096, reasoning: true, vision: true },
+      { id: 'custom-google', name: 'Custom Google', contextWindow: 32000, maxTokens: 4096, reasoning: false, vision: false },
+    ] });
+  const reopened = f.createManager(f.config);
+  t.after(() => reopened.dispose());
+  for (const manager of [f.manager, reopened]) {
+    const view = (await manager.listProviders()).find(p => p.id === 'google');
+    assert.ok(view.models.some(m => m.id === 'gemini-4-argon'));
+    assert.ok(view.models.some(m => m.id === 'custom-google'));
+    assert.equal(view.models.find(m => m.id === 'gemini-4-neon').name, 'My Neon');
+    for (const id of ids) {
+      assert.equal(view.models.filter(m => m.id === id).length, 1);
+      const binding = await manager.prepare({ providerId: 'google', modelId: id, thinkingLevel: 'high' });
+      assert.equal(binding.model.api, 'google-generative-ai');
+      assert.equal(binding.model.baseUrl, 'https://google-proxy.example/v1beta');
+    }
+  }
+});
+
 test('DeepSeek registration sends thinking off and preserves local tools in native and browser modes', async t => {
   const f = await fixture(t);
   const sdk = await import('@earendil-works/pi-coding-agent');

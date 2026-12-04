@@ -1,20 +1,26 @@
 export const TTS_PROVIDER_IDS = ["volcengine"] as const;
 export type TtsProviderId = (typeof TTS_PROVIDER_IDS)[number];
 
-export const TTS_VOLC_AUTH_MODES = ["api_key", "legacy_app"] as const;
-export type TtsVolcAuthMode = (typeof TTS_VOLC_AUTH_MODES)[number];
-
-export const TTS_VOLC_DIALECT_IDS = [
+export const TTS_VOLC_LANGUAGE_CODES = [
+  "auto",
+  "zh",
+  "en",
+  "en-GB",
+  "ja",
+  "ko",
   "yue",
-  "sichuan",
-  "dongbei",
-  "shanghai",
-  "beijing",
-  "tianjin",
-  "shaanxi",
-  "henan",
+  "zh-CN-x-sichuan",
+  "zh-CN-x-dongbei",
+  "zh-CN-x-shanghai",
+  "zh-CN-x-beijing",
+  "zh-CN-x-tianjin",
+  "zh-CN-x-shaanxi",
+  "zh-CN-x-henan",
+  "zh-CN-x-changsha",
+  "zh-CN-x-taiwan",
+  "zh-CN-x-minnan",
 ] as const;
-export type TtsVolcDialect = (typeof TTS_VOLC_DIALECT_IDS)[number];
+export type TtsVolcLanguageCode = (typeof TTS_VOLC_LANGUAGE_CODES)[number];
 
 export type TtsErrorCode =
   | "UNCONFIGURED"
@@ -34,8 +40,6 @@ export interface TtsEndpointPreset {
 export interface TtsModelOption {
   id: string;
   name: string;
-  resourceId: string;
-  subModel?: "seed-tts-2.0-standard" | "seed-tts-2.0-expressive";
   description: string;
 }
 
@@ -45,8 +49,8 @@ export interface TtsSpeakerPreset {
   tag: string;
 }
 
-export interface TtsDialectOption {
-  id: TtsVolcDialect | "";
+export interface TtsLanguageOption {
+  id: TtsVolcLanguageCode;
   label: string;
 }
 
@@ -57,84 +61,125 @@ export interface TtsProviderDescriptor {
   endpointPresets: readonly TtsEndpointPreset[];
   models: readonly TtsModelOption[];
   presetSpeakers: readonly TtsSpeakerPreset[];
-  dialects: readonly TtsDialectOption[];
+  languages: readonly TtsLanguageOption[];
 }
 
-export const DEFAULT_VOLC_ENDPOINT = "wss://openspeech.bytedance.com/api/v3/plan/tts/bidirection";
-export const STANDARD_VOLC_ENDPOINT = "wss://openspeech.bytedance.com/api/v3/tts/bidirection";
-export const DEFAULT_VOLC_MODEL_ID = "seed-tts-2.0";
-export const DEFAULT_VOLC_SPEAKER = "zh_female_vv_uranus_bigtts";
+export const DEFAULT_VOLC_ENDPOINT =
+  "wss://voice.cn-beijing.volces.com/api/v3/text-to-speech/{voice_id}/streaming-input";
+export const DEFAULT_VOLC_MODEL_ID = "doubao-seed-tts-3.0";
+export const DEFAULT_VOLC_SPEAKER = "multi_female_tuanzi_v3_uranus_bigtts";
 
 export const TTS_PROVIDER_CATALOG: readonly TtsProviderDescriptor[] = [
   {
     id: "volcengine",
-    name: "火山引擎 · 豆包语音",
-    description: "火山引擎 V3 双向流式 WebSocket 语音合成服务（支持边发文字边收 24kHz PCM 音频）",
+    name: "火山引擎 · 豆包语音 3.0",
+    description:
+      "豆包语音合成大模型 3.0（Seed-TTS 3.0）双向流式 WebSocket 服务，使用豆包语音控制台 API Key",
     endpointPresets: [
       {
-        id: "ark_plan",
-        label: "火山方舟 Agent Plan（默认推荐）",
+        id: "seed_tts_3_beijing",
+        label: "豆包语音 3.0 华北节点（默认）",
         endpoint: DEFAULT_VOLC_ENDPOINT,
-      },
-      {
-        id: "openspeech_standard",
-        label: "豆包语音标准控制台",
-        endpoint: STANDARD_VOLC_ENDPOINT,
       },
     ],
     models: [
       {
-        id: "seed-tts-2.0",
-        name: "豆包语音合成模型 2.0 (seed-tts-2.0)",
-        resourceId: "seed-tts-2.0",
-        description: "官方主力大模型音色池，支持跨句自然韵律、中英混读与语气指令",
-      },
-      {
-        id: "seed-icl-2.0-expressive",
-        name: "声音复刻 2.0 · 表现力版 (seed-icl-2.0)",
-        resourceId: "seed-icl-2.0",
-        subModel: "seed-tts-2.0-expressive",
-        description: "复刻专属音色并支持 context_texts 语气指令（需填入复刻音色 ID）",
-      },
-      {
-        id: "seed-icl-2.0-standard",
-        name: "声音复刻 2.0 · 标准低时延版 (seed-icl-2.0)",
-        resourceId: "seed-icl-2.0",
-        subModel: "seed-tts-2.0-standard",
-        description: "复刻专属音色标准合成，首包响应更快（需填入复刻音色 ID）",
+        id: "doubao-seed-tts-3.0",
+        name: "豆包语音合成大模型 3.0 (doubao-seed-tts-3.0)",
+        description:
+          "最新一代 3.0 语音合成大模型，支持百余种语言与中文方言、表达指令遵循、行内情感标签及 24kHz PCM 低延迟流式输出",
       },
     ],
     presetSpeakers: [
-      { id: "zh_female_vv_uranus_bigtts", label: "Vivi 2.0", tag: "通用温暖女声 · 多语种/方言" },
-      { id: "zh_female_xiaohe_uranus_bigtts", label: "小何 2.0", tag: "自然亲切女声" },
-      { id: "zh_male_m191_uranus_bigtts", label: "云舟 2.0", tag: "沉稳磁性男声" },
-      { id: "zh_male_taocheng_uranus_bigtts", label: "小天 2.0", tag: "阳光青年男声" },
+      {
+        id: "multi_female_tuanzi_v3_uranus_bigtts",
+        label: "团子 3.0",
+        tag: "通用灵动女声 · 指令遵循/跨语种",
+      },
+      {
+        id: "multi_female_xiaohe_taiwan_v3_uranus_bigtts",
+        label: "小何 3.0",
+        tag: "亲切自然女声 · 陪聊对话",
+      },
+      {
+        id: "multi_female_wenroushunv_v3_uranus_bigtts",
+        label: "温柔淑女 3.0",
+        tag: "豆包同款 · 温和舒缓女声",
+      },
+      {
+        id: "multi_female_wenrouxiaoya_v3_uranus_bigtts",
+        label: "温柔小雅 3.0",
+        tag: "通用温暖女声",
+      },
+      {
+        id: "multi_female_zhixingnv_v3_uranus_bigtts",
+        label: "知性女声 3.0",
+        tag: "清晰知性播报女声",
+      },
+      {
+        id: "multi_male_taocheng_v3_uranus_bigtts",
+        label: "小天 3.0",
+        tag: "阳光青年男声",
+      },
+      {
+        id: "multi_male_m191_v3_uranus_bigtts",
+        label: "云舟 3.0",
+        tag: "沉稳磁性男声",
+      },
+      {
+        id: "multi_male_youyoujunzi_v3_uranus_bigtts",
+        label: "悠悠君子 3.0",
+        tag: "豆包同款 · 温润男声",
+      },
+      {
+        id: "multi_male_qingcang_v3_uranus_bigtts",
+        label: "擎苍 3.0",
+        tag: "豆包同款 · 浑厚有声阅读男声",
+      },
+      {
+        id: "multi_female_cantonesefemalevoicedb_4_v3_uranus_bigtts",
+        label: "粤语小洁 3.0",
+        tag: "粤语特色女声",
+      },
+      {
+        id: "multi_female_sichuandialectfemalevoicedb_3_v3_uranus_bigtts",
+        label: "安逸川妹 3.0",
+        tag: "四川话特色女声",
+      },
     ],
-    dialects: [
-      { id: "", label: "默认（标准普通话 / 自动识别语种）" },
+    languages: [
+      { id: "auto", label: "自动识别语种 (auto)" },
+      { id: "zh", label: "中文普通话 (zh)" },
+      { id: "en", label: "英语 · 美式 (en)" },
+      { id: "en-GB", label: "英语 · 英式 (en-GB)" },
+      { id: "ja", label: "日语 (ja)" },
+      { id: "ko", label: "韩语 (ko)" },
       { id: "yue", label: "粤语 (yue)" },
-      { id: "sichuan", label: "四川话 (sichuan)" },
-      { id: "dongbei", label: "东北话 (dongbei)" },
-      { id: "shanghai", label: "上海话 (shanghai)" },
-      { id: "beijing", label: "北京话 (beijing)" },
-      { id: "tianjin", label: "天津话 (tianjin)" },
-      { id: "shaanxi", label: "陕西话 (shaanxi)" },
-      { id: "henan", label: "河南话 (henan)" },
+      { id: "zh-CN-x-sichuan", label: "四川话 (zh-CN-x-sichuan)" },
+      { id: "zh-CN-x-dongbei", label: "东北话 (zh-CN-x-dongbei)" },
+      { id: "zh-CN-x-shanghai", label: "上海话 (zh-CN-x-shanghai)" },
+      { id: "zh-CN-x-beijing", label: "北京话 (zh-CN-x-beijing)" },
+      { id: "zh-CN-x-tianjin", label: "天津话 (zh-CN-x-tianjin)" },
+      { id: "zh-CN-x-shaanxi", label: "陕西话 (zh-CN-x-shaanxi)" },
+      { id: "zh-CN-x-henan", label: "河南话 (zh-CN-x-henan)" },
+      { id: "zh-CN-x-changsha", label: "长沙话 (zh-CN-x-changsha)" },
+      { id: "zh-CN-x-taiwan", label: "台湾口音 (zh-CN-x-taiwan)" },
+      { id: "zh-CN-x-minnan", label: "闽南语 (zh-CN-x-minnan)" },
     ],
   },
 ] as const;
 
 export interface TtsVolcengineProviderSettings {
-  authMode: TtsVolcAuthMode;
   endpoint: string;
   modelId: string;
   speaker: string;
-  dialect: TtsVolcDialect | "";
+  languageCode: TtsVolcLanguageCode;
   speechRate: number;
   loudnessRate: number;
   pitch: number;
   defaultContextText: string;
-  enableCache: boolean;
+  dialectBoost: boolean;
+  enableMarkdownFilter: boolean;
 }
 
 export interface TtsSettings {
@@ -148,16 +193,16 @@ export const DEFAULT_TTS_SETTINGS: TtsSettings = {
   activeProviderId: "volcengine",
   providers: {
     volcengine: {
-      authMode: "api_key",
       endpoint: DEFAULT_VOLC_ENDPOINT,
       modelId: DEFAULT_VOLC_MODEL_ID,
       speaker: DEFAULT_VOLC_SPEAKER,
-      dialect: "",
+      languageCode: "auto",
       speechRate: 0,
       loudnessRate: 0,
       pitch: 0,
       defaultContextText: "",
-      enableCache: false,
+      dialectBoost: false,
+      enableMarkdownFilter: true,
     },
   },
 };
@@ -165,8 +210,7 @@ export const DEFAULT_TTS_SETTINGS: TtsSettings = {
 export interface TtsVolcengineCredentialStatus {
   configured: boolean;
   hasApiKey: boolean;
-  hasLegacyApp: boolean;
-  appId?: string;
+  sharedFromAsr?: boolean;
 }
 
 export interface TtsSettingsView {
@@ -179,7 +223,7 @@ export interface TtsSettingsView {
 
 /**
  * 保存输入契约：
- * - `credentials.volcengine.apiKey / appId / accessKey` 为 Write-only：
+ * - `credentials.volcengine.apiKey` 为 Write-only：
  *   传 `undefined` 表示保留原密钥不变；传 `""`（空串）表示清除；传非空字符串表示覆盖更新。
  */
 export interface TtsSettingsSaveInput {
@@ -187,8 +231,6 @@ export interface TtsSettingsSaveInput {
   credentials?: {
     volcengine?: {
       apiKey?: string;
-      appId?: string;
-      accessKey?: string;
     };
   };
 }
@@ -225,20 +267,28 @@ export const TTS_CHANNELS = {
   event: "tts:event",
 } as const;
 
-export function resolveVolcModelOption(modelId: string): {
-  modelId: string;
-  resourceId: string;
-  subModel?: "seed-tts-2.0-standard" | "seed-tts-2.0-expressive";
-} {
-  const volc = TTS_PROVIDER_CATALOG.find((item) => item.id === "volcengine")!;
-  const matched = volc.models.find((m) => m.id === modelId);
-  if (matched) {
-    return { modelId: matched.id, resourceId: matched.resourceId, subModel: matched.subModel };
-  }
-  const trimmed = modelId.trim() || DEFAULT_VOLC_MODEL_ID;
-  return { modelId: trimmed, resourceId: trimmed };
-}
+const LEGACY_V2_SPEAKER_MAP: Readonly<Record<string, string>> = {
+  zh_female_vv_uranus_bigtts: "multi_female_tuanzi_v3_uranus_bigtts",
+  zh_female_xiaohe_uranus_bigtts: "multi_female_xiaohe_taiwan_v3_uranus_bigtts",
+  zh_male_m191_uranus_bigtts: "multi_male_m191_v3_uranus_bigtts",
+  zh_male_taocheng_uranus_bigtts: "multi_male_taocheng_v3_uranus_bigtts",
+};
 
+const LEGACY_V2_DIALECT_MAP: Readonly<Record<string, TtsVolcLanguageCode>> = {
+  "": "auto",
+  yue: "yue",
+  sichuan: "zh-CN-x-sichuan",
+  dongbei: "zh-CN-x-dongbei",
+  shanghai: "zh-CN-x-shanghai",
+  beijing: "zh-CN-x-beijing",
+  tianjin: "zh-CN-x-tianjin",
+  shaanxi: "zh-CN-x-shaanxi",
+  henan: "zh-CN-x-henan",
+};
+
+/**
+ * 解析并校验 TTS 设置；同时自动将磁盘上旧版 2.0（方舟 Agent Plan / openspeech V2）字段平滑升级为 3.0 配置。
+ */
 export function parseTtsSettings(value: unknown): TtsSettings {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     throw new Error("Invalid TTS settings");
@@ -256,18 +306,51 @@ export function parseTtsSettings(value: unknown): TtsSettings {
     throw new Error("Missing Volcengine TTS settings");
   }
   const v = volc as Record<string, unknown>;
-  if (!TTS_VOLC_AUTH_MODES.includes(v.authMode as TtsVolcAuthMode)) {
-    throw new Error("Invalid Volcengine authMode");
+
+  let endpoint = expectBoundedString(v.endpoint, "endpoint", 1, 1024).trim();
+  // 自动将旧版 2.0 端点迁移至 3.0 默认端点
+  if (
+    endpoint.includes("openspeech.bytedance.com/api/v3/plan/tts") ||
+    endpoint.includes("openspeech.bytedance.com/api/v3/tts/bidirection")
+  ) {
+    endpoint = DEFAULT_VOLC_ENDPOINT;
   }
-  const endpoint = expectBoundedString(v.endpoint, "endpoint", 1, 1024).trim();
-  const modelId = expectBoundedString(v.modelId, "modelId", 1, 128).trim();
-  const speaker = expectBoundedString(v.speaker, "speaker", 1, 256).trim();
-  const rawDialect = v.dialect === undefined ? "" : v.dialect;
-  if (rawDialect !== "" && !TTS_VOLC_DIALECT_IDS.includes(rawDialect as TtsVolcDialect)) {
-    throw new Error("Invalid Volcengine dialect");
+
+  let modelId = expectBoundedString(v.modelId, "modelId", 1, 128).trim();
+  if (modelId.startsWith("seed-tts-2.0") || modelId.startsWith("seed-icl-2.0")) {
+    modelId = DEFAULT_VOLC_MODEL_ID;
   }
-  const defaultContextText = expectBoundedString(v.defaultContextText ?? "", "defaultContextText", 0, 500).trim();
-  const enableCache = v.enableCache === undefined ? false : expectBoolean(v.enableCache, "enableCache");
+
+  let speaker = expectBoundedString(v.speaker, "speaker", 1, 256).trim();
+  if (LEGACY_V2_SPEAKER_MAP[speaker]) {
+    speaker = LEGACY_V2_SPEAKER_MAP[speaker];
+  } else if (speaker.endsWith("_uranus_bigtts") && !speaker.includes("_v3_")) {
+    // Seed-TTS 3.0 不支持 1.0/2.0 音色，遇到非 v3 旧预置音色时平滑回退到默认 3.0 音色
+    speaker = DEFAULT_VOLC_SPEAKER;
+  }
+
+  let languageCode: TtsVolcLanguageCode = "auto";
+  if (v.languageCode !== undefined) {
+    if (!TTS_VOLC_LANGUAGE_CODES.includes(v.languageCode as TtsVolcLanguageCode)) {
+      throw new Error("Invalid Volcengine languageCode");
+    }
+    languageCode = v.languageCode as TtsVolcLanguageCode;
+  } else if (typeof v.dialect === "string") {
+    languageCode = LEGACY_V2_DIALECT_MAP[v.dialect] ?? "auto";
+  }
+
+  const defaultContextText = expectBoundedString(
+    v.defaultContextText ?? "",
+    "defaultContextText",
+    0,
+    500,
+  ).trim();
+  const dialectBoost =
+    v.dialectBoost === undefined ? false : expectBoolean(v.dialectBoost, "dialectBoost");
+  const enableMarkdownFilter =
+    v.enableMarkdownFilter === undefined
+      ? true
+      : expectBoolean(v.enableMarkdownFilter, "enableMarkdownFilter");
   const speechRate = expectRangeInt(v.speechRate, "speechRate", -50, 100);
   const loudnessRate = expectRangeInt(v.loudnessRate, "loudnessRate", -50, 100);
   const pitch = expectRangeInt(v.pitch, "pitch", -12, 12);
@@ -276,16 +359,16 @@ export function parseTtsSettings(value: unknown): TtsSettings {
     activeProviderId: root.activeProviderId as TtsProviderId,
     providers: {
       volcengine: {
-        authMode: v.authMode as TtsVolcAuthMode,
         endpoint,
         modelId,
         speaker,
-        dialect: rawDialect as TtsVolcDialect | "",
+        languageCode,
         speechRate,
         loudnessRate,
         pitch,
         defaultContextText,
-        enableCache,
+        dialectBoost,
+        enableMarkdownFilter,
       },
     },
   };
@@ -305,21 +388,21 @@ export function parseTtsSettingsSaveInput(value: unknown): TtsSettingsSaveInput 
   const credsObj = raw.credentials as Record<string, unknown>;
   if (credsObj.volcengine === undefined) return { settings };
 
-  if (!credsObj.volcengine || typeof credsObj.volcengine !== "object" || Array.isArray(credsObj.volcengine)) {
+  if (
+    !credsObj.volcengine ||
+    typeof credsObj.volcengine !== "object" ||
+    Array.isArray(credsObj.volcengine)
+  ) {
     throw new Error("Invalid Volcengine credentials payload");
   }
   const vc = credsObj.volcengine as Record<string, unknown>;
   const apiKey = optionalSecret(vc.apiKey, "apiKey");
-  const appId = optionalSecret(vc.appId, "appId");
-  const accessKey = optionalSecret(vc.accessKey, "accessKey");
 
   return {
     settings,
     credentials: {
       volcengine: {
         ...(apiKey !== undefined ? { apiKey } : {}),
-        ...(appId !== undefined ? { appId } : {}),
-        ...(accessKey !== undefined ? { accessKey } : {}),
       },
     },
   };
@@ -333,7 +416,8 @@ export function parseTtsCommand(value: unknown): TtsCommand {
   switch (cmd.type) {
     case "start": {
       const utteranceId = expectId(cmd.utteranceId, "utteranceId");
-      const sessionKey = cmd.sessionKey === undefined ? undefined : expectId(cmd.sessionKey, "sessionKey");
+      const sessionKey =
+        cmd.sessionKey === undefined ? undefined : expectId(cmd.sessionKey, "sessionKey");
       const contextText =
         cmd.contextText === undefined
           ? undefined
@@ -357,7 +441,8 @@ export function parseTtsCommand(value: unknown): TtsCommand {
     case "speak": {
       const utteranceId = expectId(cmd.utteranceId, "utteranceId");
       const text = expectBoundedString(cmd.text, "text", 1, 50_000);
-      const sessionKey = cmd.sessionKey === undefined ? undefined : expectId(cmd.sessionKey, "sessionKey");
+      const sessionKey =
+        cmd.sessionKey === undefined ? undefined : expectId(cmd.sessionKey, "sessionKey");
       const contextText =
         cmd.contextText === undefined
           ? undefined
@@ -371,7 +456,8 @@ export function parseTtsCommand(value: unknown): TtsCommand {
       };
     }
     case "cancel": {
-      const utteranceId = cmd.utteranceId === undefined ? undefined : expectId(cmd.utteranceId, "utteranceId");
+      const utteranceId =
+        cmd.utteranceId === undefined ? undefined : expectId(cmd.utteranceId, "utteranceId");
       return { type: "cancel", ...(utteranceId ? { utteranceId } : {}) };
     }
     default:

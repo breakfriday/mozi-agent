@@ -527,3 +527,47 @@
 .ttsErrorActions button:hover {
   text-decoration: underline;
 }
+
+.voiceInputBanner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+  padding: 6px 12px;
+  border: 1px solid var(--app-border-color);
+  border-radius: 10px;
+  background: var(--app-elevated-background);
+  color: var(--app-muted-color);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.voiceInputStatus {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.voicePulseDot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #2da44e;
+  flex-shrink: 0;
+  animation: voicePulse 1.3s ease-in-out infinite;
+}
+.voicePulseDot[data-status="error"] {
+  background: #e5534b;
+  animation: none;
+}
+@keyframes voicePulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.35;
+    transform: scale(0.85);
+  }
+}

@@ -4,12 +4,12 @@ import {
   AutoComplete,
   Button,
   Card,
+  Checkbox,
   Col,
   Form,
   Input,
   Progress,
   Row,
-  Segmented,
   Select,
   Slider,
   Space,
@@ -19,13 +19,13 @@ import {
 } from "antd";
 import { bridgeApi } from "@/runtime/bridge";
 import { TtsAudioPlayer } from "@/runtime/ttsAudioPlayer";
-import type {
-  TtsProviderId,
-  TtsSettings,
-  TtsSettingsSaveInput,
-  TtsSettingsView,
-  TtsVolcAuthMode,
-  TtsVolcDialect,
+import {
+  DEFAULT_VOLC_ENDPOINT,
+  type TtsProviderId,
+  type TtsSettings,
+  type TtsSettingsSaveInput,
+  type TtsSettingsView,
+  type TtsVolcLanguageCode,
 } from "../../../../shared/tts";
 
 type RunPhase =
@@ -51,11 +51,10 @@ interface RunTelemetry {
 }
 
 const DEFAULT_SAMPLE_TEXT =
-  "你好，我是墨子桌面助手。现在正在通过火山引擎双向流式接口进行语音合成测试，支持边发文字边收音频，延迟更低、韵律更自然。";
+  "你好，我是墨子桌面助手。现在正在通过豆包语音合成大模型 3.0 双向流式 WebSocket 接口进行测试，支持边发文字边收 24kHz 音频，情感与韵律更加自然。";
 
 function createUtteranceId(): string {
-  return typeof crypto !== "undefined" &&
-    typeof crypto.randomUUID === "function"
+  return typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
     ? crypto.randomUUID()
     : `utt-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 }
@@ -67,8 +66,6 @@ export function TtsSettingsPage() {
 
   // Write-only 密钥草稿（留空表示不修改已保存密钥）
   const [apiKeyInput, setApiKeyInput] = useState("");
-  const [appIdInput, setAppIdInput] = useState("");
-  const [accessKeyInput, setAccessKeyInput] = useState("");
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saveMessage, setSaveMessage] = useState<string | null>(null);
@@ -123,11 +120,11 @@ export function TtsSettingsPage() {
         if (!mounted) return;
         setView(initial);
         setDraft(structuredClone(initial.settings));
-        setAppIdInput(initial.credentials.volcengine.appId ?? "");
       })
       .catch((err) => {
-        if (mounted)
+        if (mounted) {
           setPageError(err instanceof Error ? err.message : String(err));
+        }
       });
 
     const offEvent = api.onEvent((event) => {
@@ -149,14 +146,10 @@ export function TtsSettingsPage() {
             const now = performance.now();
             const ttfaMs =
               prev.ttfaMs ??
-              Math.max(
-                1,
-                Math.round(now - (startedAtRef.current || prev.startedAtMs)),
-              );
+              Math.max(1, Math.round(now - (startedAtRef.current || prev.startedAtMs)));
             return {
               ...prev,
-              phase:
-                prev.phase === "playing_tail" ? "playing_tail" : "streaming",
+              phase: prev.phase === "playing_tail" ? "playing_tail" : "streaming",
               ttfaMs,
               audioBytes: prev.audioBytes + event.pcm.byteLength,
               sampleRate: event.sampleRate,
@@ -223,17 +216,12 @@ export function TtsSettingsPage() {
 
   const activeProvider = useMemo(() => {
     if (!view || !draft) return undefined;
-    return (
-      view.catalog.find((item) => item.id === draft.activeProviderId) ??
-      view.catalog[0]
-    );
+    return view.catalog.find((item) => item.id === draft.activeProviderId) ?? view.catalog[0];
   }, [view, draft]);
 
   const selectedModel = useMemo(() => {
     if (!activeProvider || !draft) return undefined;
-    return activeProvider.models.find(
-      (m) => m.id === draft.providers.volcengine.modelId,
-    );
+    return activeProvider.models.find((m) => m.id === draft.providers.volcengine.modelId);
   }, [activeProvider, draft]);
 
   if (!api) {
@@ -254,9 +242,7 @@ export function TtsSettingsPage() {
         {pageError ? (
           <Alert type="error" showIcon message={pageError} />
         ) : (
-          <Typography.Text type="secondary">
-            正在加载语音合成配置…
-          </Typography.Text>
+          <Typography.Text type="secondary">正在加载语音合成 3.0 配置…</Typography.Text>
         )}
       </div>
     );
@@ -294,15 +280,9 @@ export function TtsSettingsPage() {
         settings: draft,
         credentials: {
           volcengine: clearSecrets
-            ? { apiKey: "", appId: "", accessKey: "" }
+            ? { apiKey: "" }
             : {
                 ...(apiKeyInput.trim() ? { apiKey: apiKeyInput.trim() } : {}),
-                ...(volc.authMode === "legacy_app" && appIdInput.trim()
-                  ? { appId: appIdInput.trim() }
-                  : {}),
-                ...(volc.authMode === "legacy_app" && accessKeyInput.trim()
-                  ? { accessKey: accessKeyInput.trim() }
-                  : {}),
               },
         },
       };
@@ -310,10 +290,8 @@ export function TtsSettingsPage() {
       setView(updated);
       setDraft(structuredClone(updated.settings));
       setApiKeyInput("");
-      setAccessKeyInput("");
-      if (clearSecrets) setAppIdInput("");
       setDirty(false);
-      setSaveMessage(clearSecrets ? "已清除保存的密钥" : "配置已保存并热生效");
+      setSaveMessage(clearSecrets ? "已清除独立保存的 TTS 密钥" : "豆包语音 3.0 配置已保存并生效");
       return true;
     } catch (err) {
       setPageError(err instanceof Error ? err.message : String(err));
@@ -330,11 +308,7 @@ export function TtsSettingsPage() {
       return;
     }
 
-    // 若表单或密钥输入框有未保存改动，自动先保存再执行测试，避免填完密钥忘点保存
-    const hasPendingSecret =
-      Boolean(apiKeyInput.trim()) ||
-      (volc.authMode === "legacy_app" &&
-        Boolean(appIdInput.trim() || accessKeyInput.trim()));
+    const hasPendingSecret = Boolean(apiKeyInput.trim());
     if (dirty || hasPendingSecret) {
       const ok = await persistSettings(false);
       if (!ok) return;
@@ -360,7 +334,6 @@ export function TtsSettingsPage() {
 
     const tone = testTone.trim() || undefined;
     if (!simulateStream) {
-      // 按句末标点切分依次推入，使首帧 TaskRequest 保持短小，降低大段长文首包响应延迟
       api.sendCommand({ type: "start", utteranceId, contextText: tone });
       const sentences = content.match(/[^。！？!?；;\n]+[。！？!?；;\n]*/gu) ?? [content];
       for (const sentence of sentences) {
@@ -372,7 +345,6 @@ export function TtsSettingsPage() {
       return;
     }
 
-    // 模拟大模型流式吐字：每 28ms 切分 6 个 Unicode 码点推入双向流式通道
     api.sendCommand({ type: "start", utteranceId, contextText: tone });
     const chars = Array.from(content);
     let cursor = 0;
@@ -409,9 +381,7 @@ export function TtsSettingsPage() {
       type: "cancel",
       ...(currentId ? { utteranceId: currentId } : {}),
     });
-    setTelemetry((prev) =>
-      isRunning ? { ...prev, phase: "cancelled" } : prev,
-    );
+    setTelemetry((prev) => (isRunning ? { ...prev, phase: "cancelled" } : prev));
   };
 
   const audioSeconds =
@@ -419,12 +389,15 @@ export function TtsSettingsPage() {
       ? (telemetry.audioBytes / (telemetry.sampleRate * 2)).toFixed(2)
       : "0.00";
 
+  const speedMultiplier = (1 + volc.speechRate / 100).toFixed(2);
+  const volumeMultiplier = (1 + volc.loudnessRate / 100).toFixed(2);
+
   const phaseBadge = () => {
     switch (telemetry.phase) {
       case "idle":
         return <Tag>空闲就绪</Tag>;
       case "starting":
-        return <Tag color="processing">建连与启动会话中…</Tag>;
+        return <Tag color="processing">建连与初始化会话中…</Tag>;
       case "streaming":
         return <Tag color="blue">流式合成播放中…</Tag>;
       case "playing_tail":
@@ -439,9 +412,7 @@ export function TtsSettingsPage() {
   };
 
   return (
-    <div
-      style={{ height: "100%", overflowY: "auto", padding: "20px 24px 36px" }}
-    >
+    <div style={{ height: "100%", overflowY: "auto", padding: "20px 24px 36px" }}>
       <div style={{ margin: "0 auto" }}>
         <Space direction="vertical" size={16} style={{ width: "100%" }}>
           {pageError && (
@@ -457,30 +428,28 @@ export function TtsSettingsPage() {
           <Card
             size="small"
             title={
-              <Space>
-                <span>TTS 服务商与模型配置</span>
+              <Space wrap>
+                <span>豆包语音合成大模型 3.0（Seed-TTS 3.0）</span>
                 {credStatus.configured ? (
-                  <Tag color="success">密钥已配置</Tag>
+                  <Tag color="success">
+                    {credStatus.sharedFromAsr ? "已复用豆包语音 API Key" : "API Key 已配置"}
+                  </Tag>
                 ) : (
-                  <Tag color="warning">未配置密钥</Tag>
+                  <Tag color="warning">未配置 API Key</Tag>
                 )}
               </Space>
             }
             extra={
               <Space>
-                {saveMessage && (
-                  <Typography.Text type="success">
-                    {saveMessage}
-                  </Typography.Text>
-                )}
-                {(credStatus.hasApiKey || credStatus.hasLegacyApp) && (
+                {saveMessage && <Typography.Text type="success">{saveMessage}</Typography.Text>}
+                {credStatus.hasApiKey && (
                   <Button
                     size="small"
                     danger
                     disabled={saving}
                     onClick={() => void persistSettings(true)}
                   >
-                    清除已存密钥
+                    清除密钥
                   </Button>
                 )}
                 <Button
@@ -506,21 +475,14 @@ export function TtsSettingsPage() {
                         label: p.name,
                       }))}
                       onChange={(providerId: TtsProviderId) => {
-                        setDraft((prev) =>
-                          prev
-                            ? { ...prev, activeProviderId: providerId }
-                            : prev,
-                        );
+                        setDraft((prev) => (prev ? { ...prev, activeProviderId: providerId } : prev));
                         setDirty(true);
                       }}
                     />
                   </Form.Item>
                 </Col>
                 <Col xs={24} sm={14}>
-                  <Form.Item
-                    label="语音合成模型（Model / Resource）"
-                    extra={selectedModel?.description}
-                  >
+                  <Form.Item label="语音合成模型（model_id）" extra={selectedModel?.description}>
                     <Select
                       aria-label="语音合成模型"
                       value={volc.modelId}
@@ -537,20 +499,14 @@ export function TtsSettingsPage() {
               <Form.Item
                 label={
                   <Space size={8} wrap>
-                    <span>WebSocket 接入端点</span>
+                    <span>WebSocket 接入端点模板（含 {"{voice_id}"} 路径占位符）</span>
                     {activeProvider.endpointPresets.map((preset) => (
                       <Button
                         key={preset.id}
                         size="small"
-                        type={
-                          volc.endpoint === preset.endpoint
-                            ? "primary"
-                            : "default"
-                        }
+                        type={volc.endpoint === preset.endpoint ? "primary" : "default"}
                         ghost={volc.endpoint === preset.endpoint}
-                        onClick={() =>
-                          updateVolc({ endpoint: preset.endpoint })
-                        }
+                        onClick={() => updateVolc({ endpoint: preset.endpoint })}
                       >
                         {preset.label}
                       </Button>
@@ -561,73 +517,34 @@ export function TtsSettingsPage() {
                 <Input
                   aria-label="WebSocket 接入端点"
                   value={volc.endpoint}
-                  placeholder="wss://openspeech.bytedance.com/api/v3/plan/tts/bidirection"
+                  placeholder={DEFAULT_VOLC_ENDPOINT}
                   onChange={(e) => updateVolc({ endpoint: e.target.value })}
                 />
               </Form.Item>
 
-              <Form.Item label="鉴权方式与密钥（0600 独立加密权限存储，不回传明文）">
-                <Space direction="vertical" size={10} style={{ width: "100%" }}>
-                  <Segmented
-                    value={volc.authMode}
-                    options={[
-                      {
-                        label: "单密钥 API Key（方舟 / 新版推荐）",
-                        value: "api_key",
-                      },
-                      {
-                        label: "AppID + Access Token（旧版控制台）",
-                        value: "legacy_app",
-                      },
-                    ]}
-                    onChange={(val) =>
-                      updateVolc({ authMode: val as TtsVolcAuthMode })
-                    }
-                  />
-                  {volc.authMode === "api_key" ? (
-                    <Input.Password
-                      aria-label="API Key"
-                      value={apiKeyInput}
-                      placeholder={
-                        credStatus.hasApiKey
-                          ? "已保存 API Key（留空保持不变，输入新值覆盖）"
-                          : "输入火山方舟或豆包语音 X-Api-Key"
-                      }
-                      onChange={(e) => setApiKeyInput(e.target.value)}
-                    />
-                  ) : (
-                    <Row gutter={12}>
-                      <Col xs={24} sm={10}>
-                        <Input
-                          aria-label="AppID"
-                          value={appIdInput}
-                          placeholder="输入 X-Api-App-Key (AppID)"
-                          onChange={(e) => {
-                            setAppIdInput(e.target.value);
-                            setDirty(true);
-                          }}
-                        />
-                      </Col>
-                      <Col xs={24} sm={14}>
-                        <Input.Password
-                          aria-label="Access Token"
-                          value={accessKeyInput}
-                          placeholder={
-                            credStatus.hasLegacyApp
-                              ? "已保存 Access Token（留空保持不变）"
-                              : "输入 X-Api-Access-Key (Access Token)"
-                          }
-                          onChange={(e) => setAccessKeyInput(e.target.value)}
-                        />
-                      </Col>
-                    </Row>
-                  )}
-                </Space>
+              <Form.Item
+                label="豆包语音控制台 API Key（X-Api-Key，0600 权限存储，可与互联服务 ASR 自动共用）"
+                extra={
+                  credStatus.sharedFromAsr
+                    ? "当前已自动共享「互联服务 Realtime ASR」中配置的豆包语音 API Key；如需单独指定可在上方填入覆盖。"
+                    : "请在「火山引擎豆包语音控制台 > API Key 管理」获取并确保账号已开通语音合成大模型 3.0。"
+                }
+              >
+                <Input.Password
+                  aria-label="API Key"
+                  value={apiKeyInput}
+                  placeholder={
+                    credStatus.configured
+                      ? "••••••••••••••••（已配置，留空保持不变，输入新值覆盖）"
+                      : "输入豆包语音控制台 X-Api-Key"
+                  }
+                  onChange={(e) => setApiKeyInput(e.target.value)}
+                />
               </Form.Item>
 
               <Row gutter={16}>
                 <Col xs={24} sm={13}>
-                  <Form.Item label="发音人音色（可下拉选预设或直接粘贴音色 ID）">
+                  <Form.Item label="3.0 发音人音色（仅支持 3.0 音色或 3.0 复刻音色 ID）">
                     <AutoComplete
                       aria-label="发音人音色"
                       value={volc.speaker}
@@ -635,22 +552,22 @@ export function TtsSettingsPage() {
                         value: s.id,
                         label: `${s.label} · ${s.tag} (${s.id})`,
                       }))}
-                      placeholder="例如 zh_female_vv_uranus_bigtts 或复刻 S_xxx"
+                      placeholder="例如 multi_female_tuanzi_v3_uranus_bigtts"
                       onChange={(speaker) => updateVolc({ speaker })}
                     />
                   </Form.Item>
                 </Col>
                 <Col xs={24} sm={11}>
-                  <Form.Item label="指定方言朗读（explicit_dialect，支持方言的 2.0 音色生效）">
+                  <Form.Item label="合成语种与方言口音（language_code）">
                     <Select
-                      aria-label="指定方言朗读"
-                      value={volc.dialect}
-                      options={activeProvider.dialects.map((d) => ({
-                        value: d.id,
-                        label: d.label,
+                      aria-label="合成语种与方言"
+                      value={volc.languageCode}
+                      options={activeProvider.languages.map((lang) => ({
+                        value: lang.id,
+                        label: lang.label,
                       }))}
-                      onChange={(dialect: TtsVolcDialect | "") =>
-                        updateVolc({ dialect })
+                      onChange={(languageCode: TtsVolcLanguageCode) =>
+                        updateVolc({ languageCode })
                       }
                     />
                   </Form.Item>
@@ -658,41 +575,39 @@ export function TtsSettingsPage() {
               </Row>
 
               <Row gutter={16} align="middle">
-                <Col xs={24} sm={16}>
-                  <Form.Item label="默认语气指令（context_texts，请用对话请求句式，2.0 音色生效且不计费）">
+                <Col xs={24} sm={14}>
+                  <Form.Item label="默认表达指令（voice_settings.instructions，例如：温柔自然 / 语速轻快）">
                     <Input
                       aria-label="默认语气指令"
                       value={volc.defaultContextText}
-                      placeholder="例如：你可以用温和亲切、慢一点的语气说话吗？"
-                      onChange={(e) =>
-                        updateVolc({ defaultContextText: e.target.value })
-                      }
+                      placeholder="例如：温柔亲切、自然娓娓道来"
+                      onChange={(e) => updateVolc({ defaultContextText: e.target.value })}
                     />
                   </Form.Item>
                 </Col>
-                <Col xs={24} sm={8}>
-                  <Form.Item
-                    label="服务端缓存 (cache_config)"
-                    extra={
-                      volc.enableCache
-                        ? "相同文本1h内复用缓存（改语气可能不生效）"
-                        : "已关闭：每次实时推理合成"
-                    }
-                  >
-                    <Switch
-                      aria-label="服务端缓存"
-                      checked={volc.enableCache}
-                      checkedChildren="开启"
-                      unCheckedChildren="关闭"
-                      onChange={(enableCache) => updateVolc({ enableCache })}
-                    />
+                <Col xs={24} sm={10}>
+                  <Form.Item label="3.0 文本与表现增强">
+                    <Space size={[16, 8]} wrap>
+                      <Checkbox
+                        checked={volc.enableMarkdownFilter}
+                        onChange={(e) => updateVolc({ enableMarkdownFilter: e.target.checked })}
+                      >
+                        过滤 Markdown / 解析 LaTeX
+                      </Checkbox>
+                      <Checkbox
+                        checked={volc.dialectBoost}
+                        onChange={(e) => updateVolc({ dialectBoost: e.target.checked })}
+                      >
+                        指令方言增强 (dialect_boost)
+                      </Checkbox>
+                    </Space>
                   </Form.Item>
                 </Col>
               </Row>
 
               <Row gutter={20}>
                 <Col xs={24} sm={8}>
-                  <Form.Item label={`语速 (${volc.speechRate})`}>
+                  <Form.Item label={`语速 (${speedMultiplier}x)`}>
                     <Slider
                       min={-50}
                       max={100}
@@ -702,7 +617,7 @@ export function TtsSettingsPage() {
                   </Form.Item>
                 </Col>
                 <Col xs={24} sm={8}>
-                  <Form.Item label={`音量 (${volc.loudnessRate})`}>
+                  <Form.Item label={`音量 (${volumeMultiplier}x)`}>
                     <Slider
                       min={-50}
                       max={100}
@@ -712,7 +627,7 @@ export function TtsSettingsPage() {
                   </Form.Item>
                 </Col>
                 <Col xs={24} sm={8}>
-                  <Form.Item label={`音调 (${volc.pitch})`}>
+                  <Form.Item label={`音高 (${volc.pitch})`}>
                     <Slider
                       min={-12}
                       max={12}
@@ -729,18 +644,14 @@ export function TtsSettingsPage() {
             size="small"
             title={
               <Space>
-                <span>双向流式语音合成测试台</span>
+                <span>双向流式语音合成 3.0 测试台</span>
                 {phaseBadge()}
               </Space>
             }
             extra={
               <Space size={12}>
                 <Space size={6}>
-                  <Switch
-                    size="small"
-                    checked={simulateStream}
-                    onChange={setSimulateStream}
-                  />
+                  <Switch size="small" checked={simulateStream} onChange={setSimulateStream} />
                   <Typography.Text type="secondary" style={{ fontSize: 12 }}>
                     模拟流式逐块输入
                   </Typography.Text>
@@ -763,14 +674,14 @@ export function TtsSettingsPage() {
                 aria-label="测试文本"
                 rows={4}
                 value={testText}
-                placeholder="输入要测试朗读的文字内容…"
+                placeholder="输入要测试朗读的文字内容（支持直接嵌入 3.0 行内情感标签）…"
                 onChange={(e) => setTestText(e.target.value)}
               />
 
               <Input
                 aria-label="单次语气指令"
                 value={testTone}
-                placeholder="单次语气指令覆盖（建议对话祈使句，例如：你可以用特别欢快激动的语气说话吗？）"
+                placeholder="单次表达指令覆盖（例如：用愉快热情的语气播报）"
                 onChange={(e) => setTestTone(e.target.value)}
               />
 
@@ -784,9 +695,7 @@ export function TtsSettingsPage() {
                     首包音频延迟 (TTFA)
                   </Typography.Text>
                   <div style={{ fontWeight: 600 }}>
-                    {telemetry.ttfaMs !== undefined
-                      ? `${telemetry.ttfaMs} ms`
-                      : "—"}
+                    {telemetry.ttfaMs !== undefined ? `${telemetry.ttfaMs} ms` : "—"}
                   </div>
                 </Col>
                 <Col xs={12} sm={6}>
@@ -794,18 +703,15 @@ export function TtsSettingsPage() {
                     接收音频时长 / 大小
                   </Typography.Text>
                   <div style={{ fontWeight: 600 }}>
-                    {audioSeconds}s ({(telemetry.audioBytes / 1024).toFixed(1)}{" "}
-                    KB)
+                    {audioSeconds}s ({(telemetry.audioBytes / 1024).toFixed(1)} KB)
                   </div>
                 </Col>
                 <Col xs={12} sm={4}>
                   <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                    计费字数
+                    合成字数
                   </Typography.Text>
                   <div style={{ fontWeight: 600 }}>
-                    {telemetry.textWords !== undefined
-                      ? telemetry.textWords
-                      : "—"}
+                    {telemetry.textWords !== undefined ? telemetry.textWords : "—"}
                   </div>
                 </Col>
                 <Col xs={12} sm={8}>
@@ -829,7 +735,7 @@ export function TtsSettingsPage() {
                       style={{ fontSize: 12 }}
                       copyable={{ text: telemetry.logId }}
                     >
-                      LogID: {telemetry.logId}
+                      Request/LogID: {telemetry.logId}
                     </Typography.Text>
                   )}
                   {telemetry.lastSentence && (

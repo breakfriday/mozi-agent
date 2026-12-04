@@ -6,6 +6,7 @@ export {
   extractFirstHttpUrl,
   extractRequestPathname,
   normalizeWsPath,
+  parseAudioControlFrame,
   parseIncomingTextFrame,
   serializeOutgoingTextFrame,
   type ParseTextFrameOptions,
@@ -13,6 +14,7 @@ export {
 export {
   DEFAULT_DEVICE_LINK_CONFIG,
   DeviceLinkProtocolError,
+  type DeviceLinkAudioControlAction,
   type DeviceLinkClientInfo,
   type DeviceLinkConfig,
   type DeviceLinkDiagnostic,

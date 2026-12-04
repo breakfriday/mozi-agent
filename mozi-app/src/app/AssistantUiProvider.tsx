@@ -10,6 +10,7 @@ import { agentController } from "@/agent/agentController";
 import { useAgentStore } from "@/agent/agentStore";
 import { convertAssistantMessage } from "@/agent/assistantMessage";
 import { selectChatMessages } from "@/agent/submissionState";
+import { initializeVoiceInputStore } from "@/store/useVoiceInputStore";
 
 const convertMessage = (message: ThreadMessageLike) => message;
 
@@ -26,6 +27,7 @@ async function onNew(message: AppendMessage) {
 export function AssistantUiProvider({ children }: PropsWithChildren) {
   useEffect(() => agentController.initialize(), []);
   useEffect(() => modelActions.initialize(), []);
+  useEffect(() => initializeVoiceInputStore(), []);
   const sessionId = useAgentStore((state) => state.sessionId);
   const localSessionId = useAgentStore((state) => state.localSessionId);
   const sessions = useAgentStore((state) => state.sessions);
