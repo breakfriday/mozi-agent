@@ -3,7 +3,6 @@ import {
   Alert,
   Button,
   Card,
-  Checkbox,
   Col,
   Form,
   Input,
@@ -19,10 +18,7 @@ import {
 import { bridgeApi } from "@/runtime/bridge";
 import {
   buildDeviceLinkQrPayload,
-  DEFAULT_DEVICE_LINK_ASR_ENDPOINT,
   pickPreferredLanIp,
-  type DeviceLinkAsrDelayMode,
-  type DeviceLinkAsrSettings,
   type DeviceLinkStateView,
 } from "../../../../shared/device-link";
 
@@ -50,20 +46,6 @@ export function DeviceLinkSettingsPage() {
   const [feedback, setFeedback] = useState<string | null>(null);
   const [pageError, setPageError] = useState<string | null>(null);
 
-  const [asrDraft, setAsrDraft] = useState<DeviceLinkAsrSettings>({
-    enabled: true,
-    endpoint: DEFAULT_DEVICE_LINK_ASR_ENDPOINT,
-    delay: "medium",
-    silenceDurationMs: 800,
-    enableItn: true,
-    enablePunc: true,
-    enableDdc: true,
-    autoSendToChat: false,
-  });
-  const [asrApiKeyInput, setAsrApiKeyInput] = useState("");
-  const [asrDirty, setAsrDirty] = useState(false);
-  const [asrSaving, setAsrSaving] = useState(false);
-
   useEffect(() => {
     if (!api) return;
     let mounted = true;
@@ -77,7 +59,6 @@ export function DeviceLinkSettingsPage() {
         setState(initial);
         setPortDraft(initial.settings.port);
         setPathDraft(initial.settings.path);
-        setAsrDraft(initial.asrSettings);
       })
       .catch((err) => {
         if (mounted) setPageError(err instanceof Error ? err.message : String(err));
@@ -244,48 +225,24 @@ export function DeviceLinkSettingsPage() {
     }
   };
 
-  const updateAsrDraft = (patch: Partial<DeviceLinkAsrSettings>) => {
-    setAsrDraft((prev) => ({ ...prev, ...patch }));
-    setAsrDirty(true);
-  };
-
-  const handleSaveAsr = async (clearKey = false) => {
-    setAsrSaving(true);
+  const handleSendFile = async () => {
+    setSending(true);
     setPageError(null);
-    setFeedback(null);
     try {
-      const trimmedKey = asrApiKeyInput.trim();
-      const next = await api.saveAsrSettings({
-        settings: asrDraft,
-        ...(clearKey ? { apiKey: "" } : trimmedKey ? { apiKey: trimmedKey } : {}),
-      });
-      setState(next);
-      setAsrDraft(next.asrSettings);
-      setAsrApiKeyInput("");
-      setAsrDirty(false);
-      setFeedback(clearKey ? "已清除豆包语音 API Key" : "语音识别（Realtime ASR）配置已保存");
+      const res = await api.sendFile();
+      setState(res.state);
+      if (res.canceled) return;
+      setFeedback(
+        res.deliveredCount > 0
+          ? `已向 ${res.deliveredCount} 台在线设备推送文件「${res.file?.name ?? ""}」`
+          : `已生成临时下载链接「${res.file?.name ?? ""}」（当前暂无手机在线连接）`,
+      );
     } catch (err) {
       setPageError(err instanceof Error ? err.message : String(err));
     } finally {
-      setAsrSaving(false);
+      setSending(false);
     }
   };
-
-  const voice = state.voiceInput;
-  const voiceStatusTag = (() => {
-    switch (voice.status) {
-      case "connecting":
-        return <Tag color="processing">连接识别服务中…</Tag>;
-      case "listening":
-        return <Tag color="success">拾音实时转写中</Tag>;
-      case "finishing":
-        return <Tag color="warning">等待尾句定稿…</Tag>;
-      case "error":
-        return <Tag color="error">识别异常</Tag>;
-      default:
-        return <Tag color="default">空闲待命</Tag>;
-    }
-  })();
 
   const noLanWarning = state.lanAddresses.length === 0;
 
@@ -548,224 +505,6 @@ export function DeviceLinkSettingsPage() {
 
         <Card
           size="small"
-          title={
-            <Space size={8} wrap>
-              <span>语音输入识别（豆包语音 Realtime ASR）</span>
-              {voiceStatusTag}
-              <Tag color={state.asrCredentials.configured ? "blue" : "warning"}>
-                {state.asrCredentials.configured ? "API Key 已配置" : "未配置 API Key"}
-              </Tag>
-            </Space>
-          }
-          extra={
-            <Switch
-              aria-label="语音输入识别开关"
-              size="small"
-              checked={asrDraft.enabled}
-              checkedChildren="转写开启"
-              unCheckedChildren="转写关闭"
-              onChange={(checked) => {
-                updateAsrDraft({ enabled: checked });
-              }}
-            />
-          }
-        >
-          <Space direction="vertical" size={14} style={{ width: "100%" }}>
-            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-              接收鸿蒙「声桥」App 推送的 16kHz S16LE 麦克风音频流，通过豆包实时语音识别（
-              <code>seed-asr-realtime-2.0</code>）实时流式上屏到智能对话输入框。与语音合成 3.0
-              同源使用「豆包语音控制台 API Key」，任一处配置即可自动共用。
-            </Typography.Text>
-
-            {voice.status === "error" && voice.errorMessage && (
-              <Alert type="error" showIcon message={voice.errorMessage} />
-            )}
-
-            <div
-              style={{
-                padding: "10px 12px",
-                borderRadius: 8,
-                border: "1px solid rgba(128,128,128,0.2)",
-                background: "rgba(128,128,128,0.06)",
-              }}
-            >
-              <Space size={[16, 4]} wrap style={{ marginBottom: 6, fontSize: 12 }}>
-                <Typography.Text type="secondary">
-                  本轮已收音频：
-                  <Typography.Text strong>
-                    {(voice.audioBytes / 1024).toFixed(1)} KB
-                  </Typography.Text>
-                  {voice.audioDurationMs > 0
-                    ? ` (${(voice.audioDurationMs / 1000).toFixed(1)}s)`
-                    : ""}
-                </Typography.Text>
-                {voice.remoteAddress && (
-                  <Typography.Text type="secondary">
-                    来源设备：<Typography.Text code>{voice.remoteAddress}</Typography.Text>
-                  </Typography.Text>
-                )}
-              </Space>
-              <div style={{ minHeight: 22, fontSize: 13, lineHeight: 1.6 }}>
-                {voice.combinedText ? (
-                  <>
-                    <Typography.Text>{voice.completedText}</Typography.Text>
-                    {voice.partialText && (
-                      <Typography.Text type="secondary" italic>
-                        {voice.partialText}
-                      </Typography.Text>
-                    )}
-                  </>
-                ) : (
-                  <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                    等待鸿蒙「声桥」App 点击「开始采集」说话，识别文字将在此实时预览并同步写入对话输入框…
-                  </Typography.Text>
-                )}
-              </div>
-            </div>
-
-            <Form layout="vertical" size="small">
-              <Row gutter={12}>
-                <Col xs={24} md={14}>
-                  <Form.Item
-                    label="豆包语音控制台 API Key（X-Api-Key）"
-                    extra={
-                      state.asrCredentials.configured
-                        ? "已安全保存密钥；留空点击保存将保持现有密钥不变。"
-                        : "请在「火山引擎豆包语音控制台 > API Key 管理」获取并确保已开通流式语音识别 2.0。"
-                    }
-                    style={{ marginBottom: 12 }}
-                  >
-                    <Space.Compact style={{ width: "100%" }}>
-                      <Input.Password
-                        aria-label="豆包语音 API Key"
-                        placeholder={
-                          state.asrCredentials.configured
-                            ? "••••••••••••••••（已配置，输入新值可覆盖）"
-                            : "输入豆包语音控制台 API Key"
-                        }
-                        value={asrApiKeyInput}
-                        onChange={(e) => {
-                          setAsrApiKeyInput(e.target.value);
-                          setAsrDirty(true);
-                        }}
-                      />
-                      {state.asrCredentials.configured && (
-                        <Button
-                          danger
-                          loading={asrSaving}
-                          onClick={() => {
-                            void handleSaveAsr(true);
-                          }}
-                        >
-                          清除密钥
-                        </Button>
-                      )}
-                    </Space.Compact>
-                  </Form.Item>
-                </Col>
-
-                <Col xs={12} md={5}>
-                  <Form.Item label="延迟与准确率档位" style={{ marginBottom: 12 }}>
-                    <Select<DeviceLinkAsrDelayMode>
-                      aria-label="识别延迟档位"
-                      value={asrDraft.delay}
-                      options={[
-                        { value: "low", label: "low · 低延迟优先" },
-                        { value: "medium", label: "medium · 均衡推荐" },
-                        { value: "high", label: "high · 高准确率" },
-                      ]}
-                      onChange={(val) => updateAsrDraft({ delay: val })}
-                    />
-                  </Form.Item>
-                </Col>
-
-                <Col xs={12} md={5}>
-                  <Form.Item label="VAD 断句静音 (ms)" style={{ marginBottom: 12 }}>
-                    <InputNumber
-                      aria-label="VAD 断句静音阈值"
-                      min={100}
-                      max={5000}
-                      step={100}
-                      precision={0}
-                      style={{ width: "100%" }}
-                      value={asrDraft.silenceDurationMs}
-                      onChange={(val) => {
-                        if (typeof val === "number") {
-                          updateAsrDraft({ silenceDurationMs: val });
-                        }
-                      }}
-                    />
-                  </Form.Item>
-                </Col>
-              </Row>
-
-              <Form.Item label="Realtime WebSocket 接入地址" style={{ marginBottom: 10 }}>
-                <Input
-                  aria-label="Realtime WebSocket 接入地址"
-                  placeholder={DEFAULT_DEVICE_LINK_ASR_ENDPOINT}
-                  value={asrDraft.endpoint}
-                  onChange={(e) => updateAsrDraft({ endpoint: e.target.value })}
-                />
-              </Form.Item>
-
-              <Space size={[16, 8]} wrap style={{ marginBottom: 12 }}>
-                <Checkbox
-                  checked={asrDraft.enablePunc}
-                  onChange={(e) => updateAsrDraft({ enablePunc: e.target.checked })}
-                >
-                  自动标点
-                </Checkbox>
-                <Checkbox
-                  checked={asrDraft.enableItn}
-                  onChange={(e) => updateAsrDraft({ enableItn: e.target.checked })}
-                >
-                  数字与日期规整 (ITN)
-                </Checkbox>
-                <Checkbox
-                  checked={asrDraft.enableDdc}
-                  onChange={(e) => updateAsrDraft({ enableDdc: e.target.checked })}
-                >
-                  语义顺滑（去除停顿/重复语气词）
-                </Checkbox>
-                <Checkbox
-                  checked={asrDraft.autoSendToChat}
-                  onChange={(e) => updateAsrDraft({ autoSendToChat: e.target.checked })}
-                >
-                  停止采集定稿后自动发送给 Mozi
-                </Checkbox>
-              </Space>
-
-              <div>
-                <Space>
-                  <Button
-                    type="primary"
-                    loading={asrSaving}
-                    disabled={!asrDirty && !asrApiKeyInput.trim()}
-                    onClick={() => {
-                      void handleSaveAsr(false);
-                    }}
-                  >
-                    保存语音识别配置
-                  </Button>
-                  {(asrDirty || asrApiKeyInput.trim().length > 0) && (
-                    <Button
-                      onClick={() => {
-                        setAsrDraft(state.asrSettings);
-                        setAsrApiKeyInput("");
-                        setAsrDirty(false);
-                      }}
-                    >
-                      重置修改
-                    </Button>
-                  )}
-                </Space>
-              </div>
-            </Form>
-          </Space>
-        </Card>
-
-        <Card
-          size="small"
           title={`实时投送记录（在线设备 ${state.connectedClients.length} 台）`}
           extra={
             state.recentMessages.length > 0 ? (
@@ -815,6 +554,15 @@ export function DeviceLinkSettingsPage() {
               >
                 推送文本帧
               </Button>
+              <Button
+                loading={sending}
+                disabled={!state.running}
+                onClick={() => {
+                  void handleSendFile();
+                }}
+              >
+                推送文件
+              </Button>
             </Space.Compact>
 
             {state.recentMessages.length === 0 ? (
@@ -850,7 +598,13 @@ export function DeviceLinkSettingsPage() {
                           color={msg.direction === "incoming" ? "cyan" : "gold"}
                           style={{ marginInlineEnd: 0 }}
                         >
-                          {msg.file ? "↓ 文件 · 已保存" : msg.direction === "incoming" ? "↓ 手机发来" : "↑ 本机发出"}
+                          {msg.file
+                            ? msg.direction === "outgoing"
+                              ? "↑ 文件 · 已推送"
+                              : "↓ 文件 · 已保存"
+                            : msg.direction === "incoming"
+                              ? "↓ 手机发来"
+                              : "↑ 本机发出"}
                         </Tag>
                         <Typography.Text type="secondary" style={{ fontSize: 11 }}>
                           {formatTime(msg.timestamp)}

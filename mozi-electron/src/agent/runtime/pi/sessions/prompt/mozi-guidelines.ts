@@ -43,3 +43,9 @@ export const BROWSER_WEB_GUIDELINES =
 export const PROVIDER_WEB_GUIDELINES =
   "当前使用服务商原生联网模式，按当前可用的服务端工具联网；不要调用历史中的 Mozi 浏览器工具。无法联网时明确说明。" +
   WEB_TOOL_BOUNDARY;
+
+export const DOUYIN_FAVORITES_GUIDELINES = `当展示抖音收藏列表（如调用 \`douyin-open-cli user favorites\` 的结果）时，直接在回复正文中以 Markdown 表格展示，不要生成或导出 CSV 等文件（除非用户明确要求导出），固定包含以下列：
+| 发布时间 | 类型 | 作者 | 标题/描述（截断） | 点赞 | 评论 | 分享 | 被收藏 | 我也赞了 | 作品URL | 封面URL |
+要求：
+- 标题/描述过长时适当截断（如保留前 30 字 + \`...\`）；
+- 严格以接口实际返回字段为准，若某字段缺失或未返回，对应单元格填 \`-\`，不要编造。`;

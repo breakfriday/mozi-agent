@@ -14,6 +14,7 @@ import {
   Slider,
   Space,
   Switch,
+  Tabs,
   Tag,
   Typography,
 } from "antd";
@@ -27,6 +28,7 @@ import {
   type TtsSettingsView,
   type TtsVolcLanguageCode,
 } from "../../../../shared/tts";
+import { VoiceAsrSettingsTab } from "./VoiceAsrSettingsTab";
 
 type RunPhase =
   | "idle"
@@ -230,7 +232,7 @@ export function TtsSettingsPage() {
         <Alert
           type="info"
           showIcon
-          message="请在 Mozi 桌面客户端中打开语音合成配置与测试窗口。"
+          message="请在 Mozi 桌面客户端中打开语音配置窗口。"
         />
       </div>
     );
@@ -411,21 +413,30 @@ export function TtsSettingsPage() {
     }
   };
 
-  return (
-    <div style={{ height: "100%", overflowY: "auto", padding: "20px 24px 36px" }}>
-      <div style={{ margin: "0 auto" }}>
-        <Space direction="vertical" size={16} style={{ width: "100%" }}>
-          {pageError && (
-            <Alert
-              type="error"
-              showIcon
-              closable
-              message={pageError}
-              onClose={() => setPageError(null)}
-            />
-          )}
+  const reloadTtsView = () => {
+    api
+      .getState()
+      .then((next) => {
+        setView(next);
+      })
+      .catch(() => {
+        // Ignore refresh error.
+      });
+  };
 
-          <Card
+  const ttsTabContent = (
+    <Space direction="vertical" size={16} style={{ width: "100%" }}>
+      {pageError && (
+        <Alert
+          type="error"
+          showIcon
+          closable
+          message={pageError}
+          onClose={() => setPageError(null)}
+        />
+      )}
+
+      <Card
             size="small"
             title={
               <Space wrap>
@@ -523,10 +534,10 @@ export function TtsSettingsPage() {
               </Form.Item>
 
               <Form.Item
-                label="豆包语音控制台 API Key（X-Api-Key，0600 权限存储，可与互联服务 ASR 自动共用）"
+                label="豆包语音控制台 API Key（X-Api-Key，0600 权限存储，可与语音识别 ASR 自动共用）"
                 extra={
                   credStatus.sharedFromAsr
-                    ? "当前已自动共享「互联服务 Realtime ASR」中配置的豆包语音 API Key；如需单独指定可在上方填入覆盖。"
+                    ? "当前已自动共享「语音识别（ASR）」中配置的豆包语音 API Key；如需单独指定可在上方填入覆盖。"
                     : "请在「火山引擎豆包语音控制台 > API Key 管理」获取并确保账号已开通语音合成大模型 3.0。"
                 }
               >
@@ -748,6 +759,26 @@ export function TtsSettingsPage() {
             </Space>
           </Card>
         </Space>
+  );
+
+  return (
+    <div style={{ height: "100%", overflowY: "auto", padding: "12px 24px 36px" }}>
+      <div style={{ margin: "0 auto" }}>
+        <Tabs
+          defaultActiveKey="tts"
+          items={[
+            {
+              key: "tts",
+              label: "语音合成（TTS）",
+              children: ttsTabContent,
+            },
+            {
+              key: "asr",
+              label: "语音识别（ASR）",
+              children: <VoiceAsrSettingsTab onCredentialsChanged={reloadTtsView} />,
+            },
+          ]}
+        />
       </div>
     </div>
   );

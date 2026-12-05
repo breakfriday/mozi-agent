@@ -35,6 +35,7 @@ export interface InstallTtsServiceOptions {
   entry: RendererEntry;
   userDataDir: string;
   ttsDependencies?: Omit<VolcengineTtsDependencies, "onDiagnostic">;
+  onSettingsSaved?: () => void;
 }
 
 export function installTtsService({
@@ -42,6 +43,7 @@ export function installTtsService({
   entry,
   userDataDir,
   ttsDependencies,
+  onSettingsSaved,
 }: InstallTtsServiceOptions) {
   const store = new TtsSettingsStore(userDataDir);
 
@@ -91,7 +93,7 @@ export function installTtsService({
           };
     const existing = settingsWindow;
     settingsWindow = windows.createWindow("tts-settings", destination, {
-      title: "语音合成（TTS）配置与测试",
+      title: "语音配置",
       width: 820,
       height: 780,
       minWidth: 640,
@@ -244,6 +246,7 @@ export function installTtsService({
     authorize(event);
     const view = store.save(input);
     tts.configure(store.toVolcengineConfig());
+    onSettingsSaved?.();
     return view;
   });
 

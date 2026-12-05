@@ -7,6 +7,7 @@ import {
   extractRequestPathname,
   normalizeWsPath,
   parseAudioControlFrame,
+  parseDeliveryAckFrame,
   parseIncomingTextFrame,
   serializeOutgoingTextFrame,
 } from "./protocol";
@@ -15,6 +16,7 @@ import {
   DeviceLinkProtocolError,
   type DeviceLinkAudioControlAction,
   type DeviceLinkClientInfo,
+  type DeviceLinkDeliveryAck,
   type DeviceLinkDiagnostic,
   type DeviceLinkTextItem,
 } from "./types";
@@ -27,6 +29,7 @@ interface TrackedClient {
 
 export interface DeviceLinkWsCallbacks {
   onTextFrame?: (item: DeviceLinkTextItem, client: DeviceLinkClientInfo) => void;
+  onDeliveryAck?: (ack: DeviceLinkDeliveryAck, client: DeviceLinkClientInfo) => void;
   onAudioControl?: (action: DeviceLinkAudioControlAction, client: DeviceLinkClientInfo) => void;
   onBinaryFrame?: (chunk: Buffer, client: DeviceLinkClientInfo) => void;
   onClientConnected?: (client: DeviceLinkClientInfo) => void;
@@ -184,6 +187,42 @@ export class DeviceLinkWsService {
     }
   }
 
+  broadcastJson(payload: Record<string, unknown>, targetClientId?: string): number {
+    const frame = JSON.stringify(payload);
+    let delivered = 0;
+    for (const [clientId, entry] of this.clients) {
+      if (targetClientId && clientId !== targetClientId) continue;
+      if (entry.socket.readyState !== WebSocket.OPEN) continue;
+      try {
+        entry.socket.send(frame);
+        delivered++;
+      } catch (error) {
+        this.emitDiagnostic("warn", "device_link.ws.send_failed", {
+          clientId,
+          message: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
+    return delivered;
+  }
+
+  sendJsonToClient(clientId: string, payload: Record<string, unknown>): boolean {
+    const entry = this.clients.get(clientId);
+    if (!entry || entry.socket.readyState !== WebSocket.OPEN) {
+      return false;
+    }
+    try {
+      entry.socket.send(JSON.stringify(payload));
+      return true;
+    } catch (error) {
+      this.emitDiagnostic("warn", "device_link.ws.send_failed", {
+        clientId,
+        message: error instanceof Error ? error.message : String(error),
+      });
+      return false;
+    }
+  }
+
   closeAll(code = 1001, reason = "Server shutting down"): void {
     this.stopHeartbeat();
     for (const entry of this.clients.values()) {
@@ -239,6 +278,11 @@ export class DeviceLinkWsService {
         const audioControl = parseAudioControlFrame(buf, this.maxTextBytes);
         if (audioControl) {
           this.callbacks.onAudioControl?.(audioControl, info);
+          return;
+        }
+        const ack = parseDeliveryAckFrame(buf, this.maxTextBytes);
+        if (ack) {
+          this.callbacks.onDeliveryAck?.(ack, info);
           return;
         }
         const parsed = parseIncomingTextFrame(buf, {

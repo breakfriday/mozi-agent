@@ -906,7 +906,7 @@ export class VolcengineRealtimeAsrService {
       handlers.onError?.(
         new VolcengineAsrError(
           "UNCONFIGURED",
-          "尚未配置豆包语音 API Key，请在「互联服务配置」中填写豆包语音控制台 API Key。",
+          "尚未配置豆包语音 API Key，请在「语音配置」中填写豆包语音控制台 API Key。",
         ),
       );
       return INACTIVE_SESSION;

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import {
+  dialog,
   ipcMain,
   shell,
   type BrowserWindow,
@@ -15,6 +16,7 @@ import {
   type DeviceLinkMessageView,
   type DeviceLinkSettingsSaveInput,
   type DeviceLinkStateView,
+  type DeviceLinkUploadedFile,
   type DeviceLinkVoiceInputState,
 } from "../../../../shared/device-link";
 import type { RendererEntry } from "../../env_config.types";
@@ -26,12 +28,12 @@ import {
 } from "../services/device-link";
 import {
   VolcengineRealtimeAsrService,
-  type VolcengineRealtimeAsrConfig,
   type VolcengineRealtimeAsrDependencies,
   type VolcengineRealtimeAsrSession,
 } from "../services/volcengine";
 import type { WindowService } from "../services/window.service";
-import { DeviceLinkAsrSettingsStore } from "./asr-settings";
+import { VoiceAsrSettingsStore, type VoiceAsrConfigProvider } from "../voice";
+import { DeviceLinkDownloadService } from "./download.service";
 import { DeviceLinkSettingsStore } from "./settings";
 import { DeviceLinkUploadService } from "./upload.service";
 
@@ -59,6 +61,7 @@ export interface InstallDeviceLinkServiceOptions {
   windows: Pick<WindowService, "createWindow" | "getWindowForWebContents">;
   entry: RendererEntry;
   userDataDir: string;
+  asrConfig?: VoiceAsrConfigProvider;
   createService?: (config: DeviceLinkConfig, handlers: DeviceLinkHandlers) => DeviceLinkService;
   asrDependencies?: Omit<VolcengineRealtimeAsrDependencies, "onDiagnostic">;
   audioIdleTimeouts?: {
@@ -71,12 +74,21 @@ export function installDeviceLinkService({
   windows,
   entry,
   userDataDir,
+  asrConfig,
   createService,
   asrDependencies,
   audioIdleTimeouts,
 }: InstallDeviceLinkServiceOptions) {
   const store = new DeviceLinkSettingsStore(userDataDir);
-  const asrStore = new DeviceLinkAsrSettingsStore(userDataDir);
+  const resolvedAsrConfig: VoiceAsrConfigProvider = asrConfig ?? (() => {
+    const fallbackStore = new VoiceAsrSettingsStore(userDataDir);
+    return {
+      getSettings: () => fallbackStore.getSettings(),
+      getView: () => fallbackStore.getView(),
+      toRealtimeAsrConfig: () => fallbackStore.toRealtimeAsrConfig(),
+      onChange: () => () => {},
+    };
+  })();
   const subscribers = new Set<WebContents>();
   let settingsWindow: BrowserWindow | undefined;
   let lastError: string | undefined;
@@ -84,7 +96,7 @@ export function installDeviceLinkService({
   const explicitIdleMs = audioIdleTimeouts?.explicitMs ?? EXPLICIT_STREAM_IDLE_TIMEOUT_MS;
   const implicitIdleMs = audioIdleTimeouts?.implicitMs ?? IMPLICIT_STREAM_IDLE_TIMEOUT_MS;
 
-  const asrService = new VolcengineRealtimeAsrService(asrStore.toRealtimeAsrConfig(), {
+  const asrService = new VolcengineRealtimeAsrService(resolvedAsrConfig.toRealtimeAsrConfig(), {
     ...asrDependencies,
     onDiagnostic: (diag) => {
       log[diag.level](diag.name, undefined, diag.detail);
@@ -111,6 +123,7 @@ export function installDeviceLinkService({
     fileRecords = fileRecords.slice(0, 30);
     broadcastState();
   });
+  const downloads = new DeviceLinkDownloadService();
 
   const sendToSubscribers = (payload: DeviceLinkEvent): void => {
     if (subscribers.size === 0) return;
@@ -127,7 +140,7 @@ export function installDeviceLinkService({
     sendToSubscribers({
       type: "voiceInput",
       voice: { ...voiceState },
-      autoSendToChat: asrStore.getSettings().autoSendToChat,
+      autoSendToChat: resolvedAsrConfig.getSettings().autoSendToChat,
       ...(isSessionFinal ? { isSessionFinal: true } : {}),
     });
   };
@@ -231,7 +244,7 @@ export function installDeviceLinkService({
     };
     activeCapture = capture;
 
-    const currentAsrSettings = asrStore.getSettings();
+    const currentAsrSettings = resolvedAsrConfig.getSettings();
     voiceState = {
       status: currentAsrSettings.enabled ? "connecting" : "listening",
       sessionId: localSessionId,
@@ -252,7 +265,7 @@ export function installDeviceLinkService({
     });
 
     if (currentAsrSettings.enabled) {
-      asrService.configure(asrStore.toRealtimeAsrConfig());
+      asrService.configure(resolvedAsrConfig.toRealtimeAsrConfig());
       const session = asrService.startSession({
         onStarted: ({ logId }) => {
           if (activeCapture !== capture) return;
@@ -330,7 +343,7 @@ export function installDeviceLinkService({
 
   const initial = store.get();
   const handlers: DeviceLinkHandlers = {
-    handleHttpRequest: (req, res) => uploads.handleRequest(req, res),
+    handleHttpRequest: (req, res) => uploads.handleRequest(req, res) || downloads.handleRequest(req, res),
     onTextMessage: (item, client) => {
       log.info("device_link.text.received", {
         id: item.id,
@@ -338,6 +351,14 @@ export function installDeviceLinkService({
         clientId: client?.clientId ?? "http",
       });
       broadcastState();
+    },
+    onDeliveryAck: (ack, client) => {
+      log.info("device_link.delivery.ack", {
+        id: ack.id,
+        status: ack.status,
+        clientId: client.clientId,
+        ...(ack.error ? { error: ack.error } : {}),
+      });
     },
     onAudioControl: (action, client) => {
       if (action === "start") {
@@ -429,8 +450,6 @@ export function installDeviceLinkService({
       ]
         .sort((a, b) => b.timestamp - a.timestamp)
         .slice(0, 30),
-      asrSettings: asrStore.getSettings(),
-      asrCredentials: asrStore.getCredentialStatus(),
       voiceInput: { ...voiceState },
       ...(lastError ? { lastError } : {}),
     };
@@ -533,9 +552,7 @@ export function installDeviceLinkService({
     return view;
   };
 
-  const saveAsrSettings = (rawInput: unknown): DeviceLinkStateView => {
-    const saved = asrStore.save(rawInput);
-    const runtimeCfg: VolcengineRealtimeAsrConfig = asrStore.toRealtimeAsrConfig();
+  const detachAsrConfigChange = resolvedAsrConfig.onChange((saved, runtimeCfg) => {
     asrService.configure(runtimeCfg);
 
     // 若用户刚刚补填了有效的 API Key 或关闭了 ASR 开关，清除之前遗留的 UNCONFIGURED 错误提示
@@ -559,10 +576,8 @@ export function installDeviceLinkService({
       activeCapture.asrSession = undefined;
     }
 
-    const view = buildStateView();
     broadcastState();
-    return view;
-  };
+  });
 
   const openSettings = (): void => {
     const destination: RendererEntry =
@@ -609,16 +624,55 @@ export function installDeviceLinkService({
     return saveAndApply(input);
   });
 
-  ipcMain.handle(DEVICE_LINK_CHANNELS.saveAsrSettings, (event, input: unknown) => {
-    authorize(event);
-    return saveAsrSettings(input);
-  });
-
   ipcMain.handle(DEVICE_LINK_CHANNELS.openSettings, (event) => {
     authorize(event);
     openSettings();
     return true;
   });
+
+  const sendFileToPeers = async (
+    filePath: string,
+    targetClientId?: string,
+  ): Promise<{ deliveredCount: number; file: DeviceLinkUploadedFile }> => {
+    const ticket = await downloads.registerFile(filePath);
+    const isImage = ticket.mime.startsWith("image/");
+    const deliveredCount = service.broadcastJson(
+      {
+        type: isImage ? "image" : "file",
+        id: ticket.id,
+        name: ticket.name,
+        mime: ticket.mime,
+        size: ticket.size,
+        downloadUrl: `/download/${ticket.token}`,
+        expiresAt: ticket.expiresAt,
+        timestamp: ticket.createdAt,
+      },
+      targetClientId,
+    );
+
+    const fileRecord: DeviceLinkUploadedFile = {
+      id: ticket.id,
+      name: ticket.name,
+      size: ticket.size,
+      mime: ticket.mime,
+      savedPath: ticket.filePath,
+      timestamp: ticket.createdAt,
+      remoteAddress: targetClientId ?? "lan-broadcast",
+    };
+
+    fileRecords.unshift({
+      id: ticket.id,
+      direction: "outgoing",
+      text: ticket.name,
+      isLink: false,
+      timestamp: ticket.createdAt,
+      remoteAddress: fileRecord.remoteAddress,
+      file: fileRecord,
+    });
+    fileRecords = fileRecords.slice(0, 30);
+    broadcastState();
+    return { deliveredCount, file: fileRecord };
+  };
 
   ipcMain.handle(DEVICE_LINK_CHANNELS.sendText, (event, text: unknown) => {
     authorize(event);
@@ -631,6 +685,30 @@ export function installDeviceLinkService({
     return { deliveredCount, state };
   });
 
+  ipcMain.handle(DEVICE_LINK_CHANNELS.sendFile, async (event, filePath: unknown) => {
+    authorize(event);
+    let resolvedPath = typeof filePath === "string" && filePath.trim().length > 0 ? filePath.trim() : "";
+    if (!resolvedPath) {
+      const parentWindow = windows.getWindowForWebContents(event.sender) ?? settingsWindow;
+      const result = parentWindow
+        ? await dialog.showOpenDialog(parentWindow, {
+            title: "选择要投送到手机的文件",
+            properties: ["openFile"],
+          })
+        : await dialog.showOpenDialog({
+            title: "选择要投送到手机的文件",
+            properties: ["openFile"],
+          });
+      if (result.canceled || result.filePaths.length === 0) {
+        return { canceled: true, deliveredCount: 0, state: buildStateView() };
+      }
+      resolvedPath = result.filePaths[0];
+    }
+
+    const { deliveredCount, file } = await sendFileToPeers(resolvedPath);
+    return { canceled: false, deliveredCount, file, state: buildStateView() };
+  });
+
   ipcMain.handle(DEVICE_LINK_CHANNELS.revealFile, (event, id: unknown) => {
     authorize(event);
     const file = fileRecords.find((item) => item.id === id)?.file;
@@ -641,6 +719,7 @@ export function installDeviceLinkService({
   ipcMain.handle(DEVICE_LINK_CHANNELS.clearHistory, (event) => {
     authorize(event);
     service.clearHistory();
+    downloads.clear();
     fileRecords = [];
     const state = buildStateView();
     broadcastState();
@@ -651,16 +730,21 @@ export function installDeviceLinkService({
     openSettings,
     start: () => applyEnabled(true),
     stop: () => applyEnabled(false),
+    sendFile: (filePath: string, targetClientId?: string) => sendFileToPeers(filePath, targetClientId),
+    createTextStream: (options?: Parameters<DeviceLinkService["createTextStream"]>[0]) =>
+      service.createTextStream(options),
     async dispose() {
+      detachAsrConfigChange();
       cancelActiveAudioCapture();
       asrService.dispose();
+      downloads.dispose();
       subscribers.clear();
       ipcMain.removeHandler(DEVICE_LINK_CHANNELS.getState);
       ipcMain.removeHandler(DEVICE_LINK_CHANNELS.setEnabled);
       ipcMain.removeHandler(DEVICE_LINK_CHANNELS.saveSettings);
-      ipcMain.removeHandler(DEVICE_LINK_CHANNELS.saveAsrSettings);
       ipcMain.removeHandler(DEVICE_LINK_CHANNELS.openSettings);
       ipcMain.removeHandler(DEVICE_LINK_CHANNELS.sendText);
+      ipcMain.removeHandler(DEVICE_LINK_CHANNELS.sendFile);
       ipcMain.removeHandler(DEVICE_LINK_CHANNELS.clearHistory);
       ipcMain.removeHandler(DEVICE_LINK_CHANNELS.revealFile);
       settingsWindow?.close();

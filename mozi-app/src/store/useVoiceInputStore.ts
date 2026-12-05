@@ -42,6 +42,7 @@ export function initializeVoiceInputStore(): () => void {
     return () => {};
   }
   const api = bridgeApi.deviceLink;
+  const asrApi = bridgeApi.asr;
   if (!api) {
     return () => {};
   }
@@ -55,14 +56,25 @@ export function initializeVoiceInputStore(): () => void {
       if (disposed) return;
       useVoiceInputStore.setState({
         voice: initial.voiceInput,
-        autoSendToChat: initial.asrSettings.autoSendToChat,
       });
     })
     .catch(() => {
       // Ignore initial state fetch errors before main window ready.
     });
 
-  const unsubscribe = api.onEvent((event) => {
+  asrApi
+    ?.getState()
+    .then((initialAsr) => {
+      if (disposed) return;
+      useVoiceInputStore.setState({
+        autoSendToChat: initialAsr.settings.autoSendToChat,
+      });
+    })
+    .catch(() => {
+      // Ignore initial ASR settings fetch errors before main window ready.
+    });
+
+  const unsubscribeDeviceLink = api.onEvent((event) => {
     if (disposed) return;
 
     if (event.type === "voiceInput") {
@@ -87,14 +99,24 @@ export function initializeVoiceInputStore(): () => void {
     if (event.type === "stateChanged") {
       useVoiceInputStore.setState({
         voice: event.state.voiceInput,
-        autoSendToChat: event.state.asrSettings.autoSendToChat,
       });
     }
   });
 
+  const unsubscribeAsr =
+    asrApi?.onEvent((event) => {
+      if (disposed) return;
+      if (event.type === "stateChanged") {
+        useVoiceInputStore.setState({
+          autoSendToChat: event.state.settings.autoSendToChat,
+        });
+      }
+    }) ?? (() => {});
+
   return () => {
     disposed = true;
     initialized = false;
-    unsubscribe();
+    unsubscribeDeviceLink();
+    unsubscribeAsr();
   };
 }

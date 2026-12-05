@@ -3,8 +3,13 @@ import type { ElectronApi, WindowState, TokenMonitorTarget, SessionViewerTarget,
 import type { MoziApi } from "../../shared/mozi-api";
 import { TTS_CHANNELS, type TtsCommand, type TtsEvent, type TtsSettingsSaveInput, type TtsSettingsView } from "../../shared/tts";
 import {
+  VOICE_ASR_CHANNELS,
+  type VoiceAsrEvent,
+  type VoiceAsrSettingsSaveInput,
+  type VoiceAsrSettingsView,
+} from "../../shared/voice";
+import {
   DEVICE_LINK_CHANNELS,
-  type DeviceLinkAsrSettingsSaveInput,
   type DeviceLinkEvent,
   type DeviceLinkSettingsSaveInput,
   type DeviceLinkStateView,
@@ -26,6 +31,12 @@ function isTtsEvent(value: unknown): value is TtsEvent {
     ["started", "sentenceStart", "sentenceEnd", "finished", "cancelled"].includes(e.type) &&
     typeof e.utteranceId === "string"
   );
+}
+
+function isVoiceAsrEvent(value: unknown): value is VoiceAsrEvent {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const e = value as Record<string, unknown>;
+  return e.type === "stateChanged" && typeof e.state === "object" && e.state !== null;
 }
 
 function isDeviceLinkEvent(value: unknown): value is DeviceLinkEvent {
@@ -60,17 +71,34 @@ const electronApi = {
       return () => ipcRenderer.removeListener(TTS_CHANNELS.event, handler);
     },
   },
+  asr: {
+    getState: () => ipcRenderer.invoke(VOICE_ASR_CHANNELS.getState) as Promise<VoiceAsrSettingsView>,
+    saveSettings: (input: VoiceAsrSettingsSaveInput) =>
+      ipcRenderer.invoke(VOICE_ASR_CHANNELS.saveSettings, input) as Promise<VoiceAsrSettingsView>,
+    onEvent(listener: (event: VoiceAsrEvent) => void) {
+      const handler = (_event: IpcRendererEvent, payload: unknown) => {
+        if (isVoiceAsrEvent(payload)) listener(payload);
+      };
+      ipcRenderer.on(VOICE_ASR_CHANNELS.event, handler);
+      return () => ipcRenderer.removeListener(VOICE_ASR_CHANNELS.event, handler);
+    },
+  },
   deviceLink: {
     getState: () => ipcRenderer.invoke(DEVICE_LINK_CHANNELS.getState) as Promise<DeviceLinkStateView>,
     setEnabled: (enabled: boolean) => ipcRenderer.invoke(DEVICE_LINK_CHANNELS.setEnabled, enabled) as Promise<DeviceLinkStateView>,
     saveSettings: (input: DeviceLinkSettingsSaveInput) =>
       ipcRenderer.invoke(DEVICE_LINK_CHANNELS.saveSettings, input) as Promise<DeviceLinkStateView>,
-    saveAsrSettings: (input: DeviceLinkAsrSettingsSaveInput) =>
-      ipcRenderer.invoke(DEVICE_LINK_CHANNELS.saveAsrSettings, input) as Promise<DeviceLinkStateView>,
     openSettings: () => ipcRenderer.invoke(DEVICE_LINK_CHANNELS.openSettings) as Promise<boolean>,
     sendText: (text: string) =>
       ipcRenderer.invoke(DEVICE_LINK_CHANNELS.sendText, text) as Promise<{
         deliveredCount: number;
+        state: DeviceLinkStateView;
+      }>,
+    sendFile: (filePath?: string) =>
+      ipcRenderer.invoke(DEVICE_LINK_CHANNELS.sendFile, filePath) as Promise<{
+        canceled?: boolean;
+        deliveredCount: number;
+        file?: import("../../shared/device-link").DeviceLinkUploadedFile;
         state: DeviceLinkStateView;
       }>,
     clearHistory: () => ipcRenderer.invoke(DEVICE_LINK_CHANNELS.clearHistory) as Promise<DeviceLinkStateView>,

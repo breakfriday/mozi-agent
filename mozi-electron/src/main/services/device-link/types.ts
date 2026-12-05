@@ -45,9 +45,21 @@ export interface DeviceLinkDiagnostic {
 
 export type DeviceLinkAudioControlAction = "start" | "stop";
 
+export type DeviceLinkDeliveryStatus = "received" | "saved" | "failed";
+
+export interface DeviceLinkDeliveryAck {
+  readonly id: string;
+  readonly status: DeviceLinkDeliveryStatus;
+  readonly error?: string;
+  readonly timestamp: number;
+}
+
+export type DeviceLinkTextStreamEndStatus = "done" | "error" | "cancelled";
+
 export interface DeviceLinkHandlers {
   handleHttpRequest?: (req: IncomingMessage, res: ServerResponse) => boolean;
   onTextMessage?: (item: DeviceLinkTextItem, client?: DeviceLinkClientInfo) => void;
+  onDeliveryAck?: (ack: DeviceLinkDeliveryAck, client: DeviceLinkClientInfo) => void;
   onAudioControl?: (action: DeviceLinkAudioControlAction, client: DeviceLinkClientInfo) => void;
   onAudioFrame?: (pcm: Buffer, client: DeviceLinkClientInfo) => void;
   onClientConnected?: (client: DeviceLinkClientInfo) => void;

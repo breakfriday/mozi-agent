@@ -9,13 +9,14 @@ import {
 } from "node:fs";
 import path from "node:path";
 import {
-  DEFAULT_DEVICE_LINK_ASR_MODEL,
-  DEFAULT_DEVICE_LINK_ASR_SETTINGS,
-  parseDeviceLinkAsrSettings,
-  type DeviceLinkAsrCredentialStatus,
-  type DeviceLinkAsrSettings,
-  type DeviceLinkAsrSettingsSaveInput,
-} from "../../../../shared/device-link";
+  DEFAULT_VOICE_ASR_MODEL,
+  DEFAULT_VOICE_ASR_SETTINGS,
+  parseVoiceAsrSettings,
+  type VoiceAsrCredentialStatus,
+  type VoiceAsrSettings,
+  type VoiceAsrSettingsSaveInput,
+  type VoiceAsrSettingsView,
+} from "../../../../shared/voice";
 import type { VolcengineRealtimeAsrConfig } from "../services/volcengine";
 
 interface StoredAsrAuthFile {
@@ -24,11 +25,11 @@ interface StoredAsrAuthFile {
   };
 }
 
-export class DeviceLinkAsrSettingsStore {
+export class VoiceAsrSettingsStore {
   private readonly settingsPath: string;
   private readonly authPath: string;
   private readonly ttsAuthPath: string;
-  private current: DeviceLinkAsrSettings;
+  private current: VoiceAsrSettings;
   private auth: StoredAsrAuthFile;
 
   constructor(userDataDir: string) {
@@ -39,27 +40,32 @@ export class DeviceLinkAsrSettingsStore {
     this.auth = this.loadAuth();
   }
 
-  getSettings(): DeviceLinkAsrSettings {
+  getSettings(): VoiceAsrSettings {
     return { ...this.current };
   }
 
-  getCredentialStatus(): DeviceLinkAsrCredentialStatus {
+  getCredentialStatus(): VoiceAsrCredentialStatus {
     const ownKey = this.auth.volcengineRealtime?.apiKey;
     const sharedTtsKey = ownKey ? undefined : this.readSharedTtsDoubaoKey();
     return {
       configured: Boolean(ownKey || sharedTtsKey),
       hasApiKey: Boolean(ownKey),
+      ...(sharedTtsKey ? { sharedFromTts: true } : {}),
     };
   }
 
-  save(rawInput: unknown): {
-    settings: DeviceLinkAsrSettings;
-    credentials: DeviceLinkAsrCredentialStatus;
-  } {
+  getView(): VoiceAsrSettingsView {
+    return {
+      settings: this.getSettings(),
+      credentials: this.getCredentialStatus(),
+    };
+  }
+
+  save(rawInput: unknown): VoiceAsrSettingsView {
     if (!rawInput || typeof rawInput !== "object" || Array.isArray(rawInput)) {
       throw new Error("无效的语音识别保存参数");
     }
-    const input = rawInput as DeviceLinkAsrSettingsSaveInput;
+    const input = rawInput as VoiceAsrSettingsSaveInput;
 
     if (input.settings !== undefined) {
       if (!input.settings || typeof input.settings !== "object" || Array.isArray(input.settings)) {
@@ -69,7 +75,7 @@ export class DeviceLinkAsrSettingsStore {
         ...this.current,
         ...input.settings,
       };
-      this.current = parseDeviceLinkAsrSettings(merged, this.current);
+      this.current = parseVoiceAsrSettings(merged, this.current);
       this.writeSettings(this.current);
     }
 
@@ -91,10 +97,7 @@ export class DeviceLinkAsrSettingsStore {
       this.writeAuthAtomically(this.auth);
     }
 
-    return {
-      settings: this.getSettings(),
-      credentials: this.getCredentialStatus(),
-    };
+    return this.getView();
   }
 
   toRealtimeAsrConfig(): VolcengineRealtimeAsrConfig {
@@ -103,7 +106,7 @@ export class DeviceLinkAsrSettingsStore {
     return {
       apiKey,
       endpoint: this.current.endpoint,
-      model: DEFAULT_DEVICE_LINK_ASR_MODEL,
+      model: DEFAULT_VOICE_ASR_MODEL,
       delay: this.current.delay,
       silenceDurationMs: this.current.silenceDurationMs,
       enableItn: this.current.enableItn,
@@ -127,15 +130,15 @@ export class DeviceLinkAsrSettingsStore {
     }
   }
 
-  private loadSettings(): DeviceLinkAsrSettings {
+  private loadSettings(): VoiceAsrSettings {
     if (!existsSync(this.settingsPath)) {
-      return { ...DEFAULT_DEVICE_LINK_ASR_SETTINGS };
+      return { ...DEFAULT_VOICE_ASR_SETTINGS };
     }
     try {
       const raw = JSON.parse(readFileSync(this.settingsPath, "utf8")) as unknown;
-      return parseDeviceLinkAsrSettings(raw, DEFAULT_DEVICE_LINK_ASR_SETTINGS);
+      return parseVoiceAsrSettings(raw, DEFAULT_VOICE_ASR_SETTINGS);
     } catch {
-      return { ...DEFAULT_DEVICE_LINK_ASR_SETTINGS };
+      return { ...DEFAULT_VOICE_ASR_SETTINGS };
     }
   }
 
@@ -157,7 +160,7 @@ export class DeviceLinkAsrSettingsStore {
     }
   }
 
-  private writeSettings(settings: DeviceLinkAsrSettings): void {
+  private writeSettings(settings: VoiceAsrSettings): void {
     mkdirSync(path.dirname(this.settingsPath), { recursive: true });
     writeFileSync(this.settingsPath, JSON.stringify(settings, null, 2), "utf8");
   }

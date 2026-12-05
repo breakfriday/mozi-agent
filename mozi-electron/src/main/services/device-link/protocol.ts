@@ -5,6 +5,7 @@ import {
   DeviceLinkProtocolError,
   type DeviceLinkAudioControlAction,
   type DeviceLinkClientInfo,
+  type DeviceLinkDeliveryAck,
   type DeviceLinkTextItem,
 } from "./types";
 
@@ -191,6 +192,50 @@ export function createOutgoingTextItem(
     isLink: Boolean(detectedUrl),
     ...(detectedUrl ? { url: detectedUrl } : {}),
     timestamp: nowMs,
+  };
+}
+
+export function parseDeliveryAckFrame(
+  raw: string | Buffer,
+  maxBytes: number = DEFAULT_DEVICE_LINK_CONFIG.maxTextBytes,
+): DeviceLinkDeliveryAck | undefined {
+  const byteLength = typeof raw === "string" ? Buffer.byteLength(raw, "utf8") : raw.byteLength;
+  if (byteLength === 0 || byteLength > maxBytes) return undefined;
+
+  const decoded = (typeof raw === "string" ? raw : raw.toString("utf8")).trim();
+  if (!decoded.startsWith("{") || !decoded.endsWith("}")) return undefined;
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(decoded);
+  } catch {
+    return undefined;
+  }
+  if (!isPlainRecord(parsed)) return undefined;
+
+  const frameType = typeof parsed.type === "string" ? parsed.type.trim().toLowerCase() : "";
+  if (frameType !== "delivery_ack") return undefined;
+
+  const id = typeof parsed.id === "string" ? parsed.id.trim() : "";
+  const status = typeof parsed.status === "string" ? parsed.status.trim().toLowerCase() : "";
+  if (!id || (status !== "received" && status !== "saved" && status !== "failed")) {
+    throw new DeviceLinkProtocolError(
+      "INVALID_JSON",
+      `无效的 delivery_ack 帧: id=${String(parsed.id)}, status=${String(parsed.status)}`,
+    );
+  }
+
+  const timestamp =
+    typeof parsed.timestamp === "number" && Number.isFinite(parsed.timestamp) && parsed.timestamp > 0
+      ? Math.floor(parsed.timestamp)
+      : Date.now();
+  const error = typeof parsed.error === "string" && parsed.error.trim().length > 0 ? parsed.error.trim() : undefined;
+
+  return {
+    id,
+    status,
+    ...(error ? { error } : {}),
+    timestamp,
   };
 }
 

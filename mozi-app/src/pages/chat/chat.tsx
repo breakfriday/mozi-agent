@@ -458,9 +458,9 @@ function VoiceInputComposerBridge() {
       <div className={styles.ttsErrorActions}>
         <button
           type="button"
-          onClick={() => void bridgeApi.deviceLink?.openSettings()}
+          onClick={() => void bridgeApi.tts?.openSettings()}
         >
-          互联语音配置 →
+          语音配置 →
         </button>
         {showError && (
           <button

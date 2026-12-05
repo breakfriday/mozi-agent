@@ -38,7 +38,7 @@ const menuItems: MenuItem[] = [
   {
     key: "tts-settings",
     icon: <SoundOutlined />,
-    label: "语音合成",
+    label: "语音配置",
     onHandle: async () => {
       await bridgeApi.tts?.openSettings();
     },
@@ -111,7 +111,7 @@ export function AppLayout() {
               : particleSettings
                 ? "粒子场设置"
                 : ttsSettings
-                  ? "语音合成配置与测试"
+                  ? "语音配置"
                   : deviceLinkSettings
                     ? "互联服务配置"
                     : "Mozi"}

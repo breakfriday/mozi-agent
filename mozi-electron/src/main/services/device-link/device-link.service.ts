@@ -1,8 +1,9 @@
+import { randomUUID } from "node:crypto";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { networkInterfaces } from "node:os";
 import { DeviceLinkHttpService } from "./http.service";
-import { createOutgoingTextItem, normalizeWsPath } from "./protocol";
+import { createOutgoingTextItem, extractFirstHttpUrl, normalizeWsPath } from "./protocol";
 import {
   DEFAULT_DEVICE_LINK_CONFIG,
   type DeviceLinkClientInfo,
@@ -10,8 +11,22 @@ import {
   type DeviceLinkHandlers,
   type DeviceLinkStatus,
   type DeviceLinkTextItem,
+  type DeviceLinkTextStreamEndStatus,
 } from "./types";
 import { DeviceLinkWsService } from "./ws.service";
+
+export interface DeviceLinkTextStreamOptions {
+  readonly streamId?: string;
+  readonly title?: string;
+  readonly targetClientId?: string;
+  readonly flushIntervalMs?: number;
+}
+
+export interface DeviceLinkTextStream {
+  readonly streamId: string;
+  push(delta: string): void;
+  end(status?: DeviceLinkTextStreamEndStatus, error?: string): { deliveredCount: number; text: string };
+}
 
 export function listLanIpv4Addresses(): string[] {
   const nets = networkInterfaces();
@@ -61,6 +76,7 @@ export class DeviceLinkService {
   private stopping?: Promise<void>;
   private history: DeviceLinkTextItem[] = [];
   private seenIds = new Set<string>();
+  private activeStreamTimers = new Set<ReturnType<typeof setTimeout>>();
 
   constructor(
     initialConfig: DeviceLinkConfig = {},
@@ -81,6 +97,7 @@ export class DeviceLinkService {
       },
       {
         onTextFrame: (item, client) => this.acceptIncomingText(item, client),
+        onDeliveryAck: (ack, client) => this.handlers.onDeliveryAck?.(ack, client),
         onAudioControl: (action, client) => this.handlers.onAudioControl?.(action, client),
         onBinaryFrame: (chunk, client) => this.handlers.onAudioFrame?.(chunk, client),
         onClientConnected: (client) => this.handlers.onClientConnected?.(client),
@@ -163,6 +180,10 @@ export class DeviceLinkService {
     if (!activeServer) return;
 
     this.stopping = (async () => {
+      for (const timer of this.activeStreamTimers) {
+        clearTimeout(timer);
+      }
+      this.activeStreamTimers.clear();
       this.server = undefined;
       this.boundPort = 0;
       this.wsService.closeAll();
@@ -232,6 +253,110 @@ export class DeviceLinkService {
       this.recordItem(item);
     }
     return { item, delivered };
+  }
+
+  broadcastJson(payload: Record<string, unknown>, targetClientId?: string): number {
+    return this.wsService.broadcastJson(payload, targetClientId);
+  }
+
+  sendJsonToClient(clientId: string, payload: Record<string, unknown>): boolean {
+    return this.wsService.sendJsonToClient(clientId, payload);
+  }
+
+  createTextStream(options: DeviceLinkTextStreamOptions = {}): DeviceLinkTextStream {
+    const startedAt = Date.now();
+    const streamId = options.streamId?.trim() || `st_${startedAt}_${randomUUID().slice(0, 8)}`;
+    const flushIntervalMs = options.flushIntervalMs ?? 80;
+    const targetClientId = options.targetClientId;
+    let seq = 0;
+    let pending = "";
+    let fullText = "";
+    let ended = false;
+    let flushTimer: ReturnType<typeof setTimeout> | undefined;
+
+    this.wsService.broadcastJson(
+      {
+        type: "text_stream_start",
+        streamId,
+        ...(options.title ? { title: options.title } : {}),
+        timestamp: startedAt,
+      },
+      targetClientId,
+    );
+
+    const flush = (): number => {
+      if (flushTimer) {
+        clearTimeout(flushTimer);
+        this.activeStreamTimers.delete(flushTimer);
+        flushTimer = undefined;
+      }
+      if (!pending) return 0;
+      const chunk = pending;
+      pending = "";
+      seq += 1;
+      return this.wsService.broadcastJson(
+        {
+          type: "text_stream_delta",
+          streamId,
+          seq,
+          delta: chunk,
+        },
+        targetClientId,
+      );
+    };
+
+    return {
+      streamId,
+      push: (delta: string) => {
+        if (ended || !delta) return;
+        pending += delta;
+        fullText += delta;
+        if (flushIntervalMs <= 0) {
+          flush();
+          return;
+        }
+        if (!flushTimer) {
+          flushTimer = setTimeout(() => {
+            flush();
+          }, flushIntervalMs);
+          flushTimer.unref?.();
+          this.activeStreamTimers.add(flushTimer);
+        }
+      },
+      end: (status: DeviceLinkTextStreamEndStatus = "done", error?: string) => {
+        if (ended) {
+          return { deliveredCount: 0, text: fullText };
+        }
+        ended = true;
+        flush();
+        seq += 1;
+        const deliveredCount = this.wsService.broadcastJson(
+          {
+            type: "text_stream_end",
+            streamId,
+            seq,
+            status,
+            ...(error ? { error } : {}),
+            timestamp: Date.now(),
+          },
+          targetClientId,
+        );
+        const trimmed = fullText.trim();
+        if (trimmed.length > 0 && status !== "cancelled") {
+          const detectedUrl = extractFirstHttpUrl(trimmed);
+          this.recordItem({
+            id: streamId,
+            type: "text",
+            direction: "outgoing",
+            text: trimmed,
+            isLink: Boolean(detectedUrl),
+            ...(detectedUrl ? { url: detectedUrl } : {}),
+            timestamp: startedAt,
+          });
+        }
+        return { deliveredCount, text: fullText };
+      },
+    };
   }
 
   private acceptIncomingText(item: DeviceLinkTextItem, client?: DeviceLinkClientInfo): void {

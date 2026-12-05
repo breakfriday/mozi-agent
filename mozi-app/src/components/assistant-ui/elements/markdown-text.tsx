@@ -18,6 +18,7 @@ import { type FC, type ComponentPropsWithoutRef, memo, useMemo } from "react";
 import type { TextMessagePartProps } from "@assistant-ui/react";
 import { CheckIcon, CopyIcon } from "lucide-react";
 
+import { HtmlArtifactBlock } from "@/components/assistant-ui/elements/html-artifact-block";
 import { TooltipIconButton } from "@/components/assistant-ui/elements/tooltip-icon-button";
 import { useCopyToClipboard } from "@/hooks/use-copy-to-clipboard";
 import { cn } from "@/lib/utils";
@@ -25,6 +26,17 @@ import { cn } from "@/lib/utils";
 type MarkdownTextProps = Partial<TextMessagePartProps> & {
   components?: Parameters<typeof memoizeMarkdownComponents>[0];
   componentsByLanguage?: MarkdownTextPrimitiveProps["componentsByLanguage"];
+};
+
+const EmptyCodeHeader: FC<CodeHeaderProps> = () => null;
+
+const defaultComponentsByLanguage: NonNullable<
+  MarkdownTextPrimitiveProps["componentsByLanguage"]
+> = {
+  html: {
+    CodeHeader: EmptyCodeHeader,
+    SyntaxHighlighter: HtmlArtifactBlock,
+  },
 };
 
 const MarkdownTextImpl: FC<MarkdownTextProps> = ({
@@ -39,6 +51,14 @@ const MarkdownTextImpl: FC<MarkdownTextProps> = ({
     };
   }, [components]);
 
+  const mergedComponentsByLanguage = useMemo(() => {
+    if (!componentsByLanguage) return defaultComponentsByLanguage;
+    return {
+      ...defaultComponentsByLanguage,
+      ...componentsByLanguage,
+    };
+  }, [componentsByLanguage]);
+
   return (
     <MarkdownTextPrimitive
       remarkPlugins={[remarkGfm, remarkMath]}
@@ -46,7 +66,7 @@ const MarkdownTextImpl: FC<MarkdownTextProps> = ({
       preprocess={normalizeMathDelimiters}
       className="aui-md min-w-0 max-w-full [&_.katex]:wrap-normal [&_.katex-display]:max-w-full [&_.katex-display]:overflow-x-auto [&_.katex-display]:overflow-y-hidden [&_.katex-display]:py-1"
       components={markdownComponents}
-      componentsByLanguage={componentsByLanguage}
+      componentsByLanguage={mergedComponentsByLanguage}
       defer
     />
   );

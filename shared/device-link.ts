@@ -2,9 +2,9 @@ export const DEVICE_LINK_CHANNELS = {
   getState: "device-link:get-state",
   setEnabled: "device-link:set-enabled",
   saveSettings: "device-link:save-settings",
-  saveAsrSettings: "device-link:save-asr-settings",
   openSettings: "device-link:open-settings",
   sendText: "device-link:send-text",
+  sendFile: "device-link:send-file",
   clearHistory: "device-link:clear-history",
   revealFile: "device-link:reveal-file",
   event: "device-link:event",
@@ -57,51 +57,6 @@ export interface DeviceLinkMessageView {
   readonly remoteAddress?: string;
 }
 
-export const DEFAULT_DEVICE_LINK_ASR_ENDPOINT =
-  "wss://openspeech.bytedance.com/api/v3/speech-to-text/realtime";
-export const DEFAULT_DEVICE_LINK_ASR_MODEL = "seed-asr-realtime-2.0";
-
-export const DEVICE_LINK_ASR_DELAY_MODES = ["low", "medium", "high"] as const;
-export type DeviceLinkAsrDelayMode = (typeof DEVICE_LINK_ASR_DELAY_MODES)[number];
-
-export interface DeviceLinkAsrSettings {
-  readonly enabled: boolean;
-  readonly endpoint: string;
-  readonly delay: DeviceLinkAsrDelayMode;
-  readonly silenceDurationMs: number;
-  readonly enableItn: boolean;
-  readonly enablePunc: boolean;
-  readonly enableDdc: boolean;
-  readonly autoSendToChat: boolean;
-}
-
-export const DEFAULT_DEVICE_LINK_ASR_SETTINGS: DeviceLinkAsrSettings = {
-  enabled: true,
-  endpoint: DEFAULT_DEVICE_LINK_ASR_ENDPOINT,
-  delay: "medium",
-  silenceDurationMs: 800,
-  enableItn: true,
-  enablePunc: true,
-  enableDdc: true,
-  autoSendToChat: false,
-};
-
-export interface DeviceLinkAsrSettingsSaveInput {
-  readonly settings?: Partial<DeviceLinkAsrSettings>;
-  /**
-   * Write-only 凭据更新：
-   * - `undefined`: 保留原密钥不变
-   * - `""`: 清除已保存密钥
-   * - 非空字符串: 覆盖更新密钥
-   */
-  readonly apiKey?: string;
-}
-
-export interface DeviceLinkAsrCredentialStatus {
-  readonly configured: boolean;
-  readonly hasApiKey: boolean;
-}
-
 export type DeviceLinkVoiceInputStatus =
   | "idle"
   | "connecting"
@@ -145,8 +100,6 @@ export interface DeviceLinkStateView {
   readonly wsEndpoints: string[];
   readonly connectedClients: DeviceLinkPeerView[];
   readonly recentMessages: DeviceLinkMessageView[];
-  readonly asrSettings: DeviceLinkAsrSettings;
-  readonly asrCredentials: DeviceLinkAsrCredentialStatus;
   readonly voiceInput: DeviceLinkVoiceInputState;
   readonly lastError?: string;
 }
@@ -177,9 +130,14 @@ export interface DeviceLinkBridgeApi {
   getState(): Promise<DeviceLinkStateView>;
   setEnabled(enabled: boolean): Promise<DeviceLinkStateView>;
   saveSettings(input: DeviceLinkSettingsSaveInput): Promise<DeviceLinkStateView>;
-  saveAsrSettings(input: DeviceLinkAsrSettingsSaveInput): Promise<DeviceLinkStateView>;
   openSettings(): Promise<boolean>;
   sendText(text: string): Promise<{ deliveredCount: number; state: DeviceLinkStateView }>;
+  sendFile(filePath?: string): Promise<{
+    canceled?: boolean;
+    deliveredCount: number;
+    file?: DeviceLinkUploadedFile;
+    state: DeviceLinkStateView;
+  }>;
   clearHistory(): Promise<DeviceLinkStateView>;
   revealFile(id: string): Promise<void>;
   onEvent(listener: (event: DeviceLinkEvent) => void): () => void;
@@ -239,83 +197,6 @@ export function pickPreferredLanIp(addresses: readonly string[]): string {
   const private172 = addresses.find((ip) => /^172\.(1[6-9]|2\d|3[0-1])\./.test(ip));
   if (private172) return private172;
   return addresses[0];
-}
-
-export function validateAsrEndpointUrl(rawEndpoint: string): string {
-  const trimmed = rawEndpoint.trim() || DEFAULT_DEVICE_LINK_ASR_ENDPOINT;
-  let parsed: URL;
-  try {
-    parsed = new URL(trimmed);
-  } catch {
-    throw new Error(`无效的语音识别端点 URL：${trimmed}`);
-  }
-  if (parsed.username || parsed.password) {
-    throw new Error("语音识别端点 URL 不允许内嵌凭据");
-  }
-  if (parsed.protocol === "wss:") return parsed.href;
-  const isLoopback = ["127.0.0.1", "localhost", "[::1]"].includes(parsed.hostname);
-  if (parsed.protocol === "ws:" && isLoopback) return parsed.href;
-  throw new Error("语音识别端点仅支持 wss://（本机调试允许 ws://127.0.0.1 或 ws://localhost）");
-}
-
-export function parseDeviceLinkAsrSettings(
-  input: unknown,
-  fallback: DeviceLinkAsrSettings = DEFAULT_DEVICE_LINK_ASR_SETTINGS,
-): DeviceLinkAsrSettings {
-  if (!input || typeof input !== "object" || Array.isArray(input)) {
-    throw new Error("无效的语音识别配置格式");
-  }
-  const raw = input as Record<string, unknown>;
-
-  const enabled = typeof raw.enabled === "boolean" ? raw.enabled : fallback.enabled;
-
-  let endpoint = fallback.endpoint;
-  if (raw.endpoint !== undefined) {
-    if (typeof raw.endpoint !== "string") {
-      throw new Error("ASR 服务端点必须是字符串");
-    }
-    endpoint = validateAsrEndpointUrl(raw.endpoint);
-  }
-
-  let delay = fallback.delay;
-  if (raw.delay !== undefined) {
-    if (
-      typeof raw.delay !== "string" ||
-      !DEVICE_LINK_ASR_DELAY_MODES.includes(raw.delay as DeviceLinkAsrDelayMode)
-    ) {
-      throw new Error("识别延迟档位仅支持 low、medium 或 high");
-    }
-    delay = raw.delay as DeviceLinkAsrDelayMode;
-  }
-
-  let silenceDurationMs = fallback.silenceDurationMs;
-  if (raw.silenceDurationMs !== undefined) {
-    const num =
-      typeof raw.silenceDurationMs === "number"
-        ? raw.silenceDurationMs
-        : Number(raw.silenceDurationMs);
-    if (!Number.isInteger(num) || num < 100 || num > 5000) {
-      throw new Error("VAD 静音断句阈值必须是 100–5000 之间的整数（毫秒）");
-    }
-    silenceDurationMs = num;
-  }
-
-  const enableItn = typeof raw.enableItn === "boolean" ? raw.enableItn : fallback.enableItn;
-  const enablePunc = typeof raw.enablePunc === "boolean" ? raw.enablePunc : fallback.enablePunc;
-  const enableDdc = typeof raw.enableDdc === "boolean" ? raw.enableDdc : fallback.enableDdc;
-  const autoSendToChat =
-    typeof raw.autoSendToChat === "boolean" ? raw.autoSendToChat : fallback.autoSendToChat;
-
-  return {
-    enabled,
-    endpoint,
-    delay,
-    silenceDurationMs,
-    enableItn,
-    enablePunc,
-    enableDdc,
-    autoSendToChat,
-  };
 }
 
 export function buildDeviceLinkQrPayload(params: {

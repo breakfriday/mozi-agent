@@ -157,6 +157,7 @@ function setup(platform = "linux", packaged = false) {
     "./main/particles/settings": { installParticleSettings: () => ({ open() { particleLifecycle.settings++; }, dispose() {} }) },
     "./main/particles": { installParticleSidecar: () => ({ open() { particleLifecycle.opens++; }, clear() { particleLifecycle.clears = (particleLifecycle.clears ?? 0) + 1; }, close() { particleLifecycle.closes++; }, dispose() {} }) },
     "./main/tts": { installTtsService: () => ({ openSettings() { ttsLifecycle.settings++; }, stop() { ttsLifecycle.stops++; }, dispose() { ttsLifecycle.disposed++; } }) },
+    "./main/voice": { installVoiceAsrService: () => ({ getSettings: () => ({}), getView: () => ({}), toRealtimeAsrConfig: () => ({}), onChange: () => () => {}, refreshSharedCredentials() {}, dispose() {} }) },
     "./main/device-link": { installDeviceLinkService: () => ({ openSettings() {}, start: () => Promise.resolve(), stop: () => Promise.resolve(), dispose: () => Promise.resolve() }) },
     "../dual-electron.config.cjs": { rendererDevUrl: entry.url },
     "../devDeug/config.json": require("../devDeug/config.json"),
@@ -575,8 +576,8 @@ test("tray controls the particle sidecar without creating a renderer window", as
   assert.equal(particleLifecycle.settings, 1);
   assert.equal(particleLifecycle.opens, 1);
   assert.equal(particleLifecycle.closes, 1);
-  const ttsActions = trays[0].menu.find(item => item.label === "语音合成").submenu;
-  ttsActions.find(item => item.label === "语音设置与测试").click();
+  const ttsActions = trays[0].menu.find(item => item.label === "语音配置").submenu;
+  ttsActions.find(item => item.label === "语音配置与测试").click();
   ttsActions.find(item => item.label === "停止当前播报").click();
   assert.equal(ttsLifecycle.settings, 1);
   assert.equal(ttsLifecycle.stops, 1);

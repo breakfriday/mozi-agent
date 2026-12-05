@@ -67,8 +67,14 @@ function createHarness() {
   const { installDeviceLinkService } = load(
     path.resolve(__dirname, "../src/main/device-link/index.ts"),
   );
+  const { installVoiceAsrService } = load(
+    path.resolve(__dirname, "../src/main/voice/index.ts"),
+  );
   const { buildDeviceLinkQrPayload, pickPreferredLanIp, DEVICE_LINK_CHANNELS } = load(
     path.resolve(__dirname, "../../shared/device-link.ts"),
+  );
+  const { VOICE_ASR_CHANNELS } = load(
+    path.resolve(__dirname, "../../shared/voice.ts"),
   );
 
   const event = { sender: trustedSender, senderFrame: trustedSender.mainFrame };
@@ -81,9 +87,11 @@ function createHarness() {
     trustedSender,
     windows,
     installDeviceLinkService,
+    installVoiceAsrService,
     buildDeviceLinkQrPayload,
     pickPreferredLanIp,
     DEVICE_LINK_CHANNELS,
+    VOICE_ASR_CHANNELS,
     invoke,
     cleanup() {
       fs.rmSync(tempDir, { recursive: true, force: true });
@@ -221,15 +229,20 @@ test("installDeviceLinkService bridges HarmonyOS WS PCM audio stream through Rea
 
   const h = createHarness();
   const freePort = await findFreePort();
+  const voiceAsr = h.installVoiceAsrService({
+    windows: h.windows,
+    userDataDir: h.tempDir,
+  });
   const controller = h.installDeviceLinkService({
     windows: h.windows,
     entry: { type: "url", url: "http://127.0.0.1:5173/mozi_app/" },
     userDataDir: h.tempDir,
+    asrConfig: voiceAsr,
   });
 
   try {
-    // 2. Save Doubao ASR settings & secret key (verify 0600 permissions & no secret leakage)
-    const afterAsrSave = await h.invoke(h.DEVICE_LINK_CHANNELS.saveAsrSettings, {
+    // 2. Save Doubao ASR settings & secret key via decoupled voice ASR IPC (verify 0600 permissions & no secret leakage)
+    const afterAsrSave = await h.invoke(h.VOICE_ASR_CHANNELS.saveSettings, {
       settings: {
         enabled: true,
         endpoint: `ws://127.0.0.1:${asrPort}/api/v3/speech-to-text/realtime`,
@@ -239,8 +252,8 @@ test("installDeviceLinkService bridges HarmonyOS WS PCM audio stream through Rea
       },
       apiKey: "doubao-secret-01",
     });
-    assert.equal(afterAsrSave.asrCredentials.configured, true);
-    assert.equal("apiKey" in afterAsrSave.asrCredentials, false);
+    assert.equal(afterAsrSave.credentials.configured, true);
+    assert.equal("apiKey" in afterAsrSave.credentials, false);
     if (process.platform !== "win32") {
       const mode = fs.statSync(path.join(h.tempDir, "asr-auth.json")).mode & 0o777;
       assert.equal(mode, 0o600);
@@ -303,6 +316,7 @@ test("installDeviceLinkService bridges HarmonyOS WS PCM audio stream through Rea
     hmPhone.close();
   } finally {
     await controller.dispose();
+    voiceAsr.dispose();
     await new Promise((res) => asrWss.close(() => asrHttp.close(res)));
     h.cleanup();
   }
