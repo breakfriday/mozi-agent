@@ -806,6 +806,9 @@ const particleProjection = createParticleProjection((content) =>
 );
 const speechProjection = createSpeechProjection({
   isAutoSpeakEnabled: () => useTtsStore.getState().autoSpeak,
+  isStreamActive: (streamKey) => useTtsStore.getState().isStreamActive(streamKey),
+  isManuallyStopped: () => useTtsStore.getState().isManuallyStopped(),
+  clearManualStop: () => useTtsStore.getState().clearManualStop(),
   startRunStream: (streamKey, sessionId) =>
     useTtsStore.getState().startRunStream(streamKey, sessionId),
   appendDelta: (streamKey, text) =>

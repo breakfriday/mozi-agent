@@ -30,6 +30,21 @@ type MarkdownTextProps = Partial<TextMessagePartProps> & {
 
 const EmptyCodeHeader: FC<CodeHeaderProps> = () => null;
 
+const MARKDOWN_REMARK_PLUGINS = [remarkGfm, remarkMath];
+const MARKDOWN_REHYPE_PLUGINS = [rehypeKatex];
+const MARKDOWN_SMOOTH_OPTIONS = { minCommitMs: 120 };
+
+const preprocessMarkdown = (text: string): string => {
+  if (
+    !text.includes("$") &&
+    !text.includes("\\(") &&
+    !text.includes("\\[")
+  ) {
+    return text;
+  }
+  return normalizeMathDelimiters(text);
+};
+
 const defaultComponentsByLanguage: NonNullable<
   MarkdownTextPrimitiveProps["componentsByLanguage"]
 > = {
@@ -61,13 +76,13 @@ const MarkdownTextImpl: FC<MarkdownTextProps> = ({
 
   return (
     <MarkdownTextPrimitive
-      remarkPlugins={[remarkGfm, remarkMath]}
-      rehypePlugins={[rehypeKatex]}
-      preprocess={normalizeMathDelimiters}
+      remarkPlugins={MARKDOWN_REMARK_PLUGINS}
+      rehypePlugins={MARKDOWN_REHYPE_PLUGINS}
+      preprocess={preprocessMarkdown}
+      smooth={MARKDOWN_SMOOTH_OPTIONS}
       className="aui-md min-w-0 max-w-full [&_.katex]:wrap-normal [&_.katex-display]:max-w-full [&_.katex-display]:overflow-x-auto [&_.katex-display]:overflow-y-hidden [&_.katex-display]:py-1"
       components={markdownComponents}
       componentsByLanguage={mergedComponentsByLanguage}
-      defer
     />
   );
 };

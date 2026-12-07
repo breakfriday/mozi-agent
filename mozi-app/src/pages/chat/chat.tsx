@@ -31,6 +31,7 @@ import { bridgeApi } from "@/runtime/bridge";
 import { createPageUrl } from "@/runtime/pageUrl";
 import { ariaKeymap, formatKeymap, getAction, useAction } from "@/config/action-config";
 import { messageKey as resolveMessageKey } from "@/agent/submissionState";
+import { isStopSpeechCommand } from "@/agent/speechProjection";
 import { useTtsStore } from "@/store/useTtsStore";
 import { useVoiceInputStore } from "@/store/useVoiceInputStore";
 
@@ -90,27 +91,35 @@ function UserMessage({ messageKey, onUsage }: { messageKey: string; onUsage: (ru
 }
 
 function AssistantSpeakButton({ messageKey }: { messageKey: string }) {
-  const sessionId = useAgentStore((state) => state.sessionId ?? undefined);
-  const text = useAgentStore((state) => {
+  const hasText = useAgentStore((state) => {
     const matched = state.messages.find((m) => resolveMessageKey(m) === messageKey);
-    if (!matched || matched.role !== "assistant") return "";
-    return matched.content
-      .filter((p) => p.type === "text")
-      .map((p) => p.text)
-      .join("\n")
-      .trim();
+    if (!matched || matched.role !== "assistant") return false;
+    return matched.content.some((p) => p.type === "text" && p.text.trim().length > 0);
   });
   const speaking = useTtsStore((state) => state.speakingKey === messageKey);
   const speakMessage = useTtsStore((state) => state.speakMessage);
 
-  if (!bridgeApi.available || !text) return null;
+  if (!bridgeApi.available || !hasText) return null;
+
+  const handleClick = () => {
+    const { messages, sessionId } = useAgentStore.getState();
+    const matched = messages.find((m) => resolveMessageKey(m) === messageKey);
+    if (!matched || matched.role !== "assistant") return;
+    const text = matched.content
+      .filter((p) => p.type === "text")
+      .map((p) => p.text)
+      .join("\n")
+      .trim();
+    if (!text) return;
+    speakMessage(messageKey, text, sessionId ?? undefined);
+  };
 
   return (
     <button
       type="button"
       className={styles.speakAction}
       data-speaking={speaking}
-      onClick={() => speakMessage(messageKey, text, sessionId)}
+      onClick={handleClick}
       aria-label={speaking ? "停止朗读此条回复" : "朗读此条回复"}
     >
       {speaking ? <StopOutlined /> : <SoundOutlined />}
@@ -411,7 +420,14 @@ function VoiceInputComposerBridge() {
     try {
       const composerState = aui.composer.getState();
       const threadState = aui.thread.getState();
-      if (!threadState.isRunning && composerState.canSend && composerState.text.trim().length > 0) {
+      const draftText = composerState.text.trim();
+      if (isStopSpeechCommand(draftText)) {
+        useTtsStore.getState().stop();
+        aui.composer.setText("");
+        sessionTrackRef.current = null;
+        return;
+      }
+      if (!threadState.isRunning && composerState.canSend && draftText.length > 0) {
         aui.composer.send();
         sessionTrackRef.current = null;
       }
@@ -477,6 +493,7 @@ function VoiceInputComposerBridge() {
 }
 
 function ChatThread({ onUsage }: { onUsage: (runId: string) => void }) {
+  const aui = useAui();
   const viewportRef = useRef<HTMLDivElement>(null);
   const composerAreaRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -605,6 +622,19 @@ function ChatThread({ onUsage }: { onUsage: (runId: string) => void }) {
             aria-label="消息内容"
             aria-keyshortcuts={[ariaKeymap("chat.focus-next"), ariaKeymap("chat.focus-previous")].filter(Boolean).join(" ")}
             rows={2}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                if (isStopSpeechCommand(e.currentTarget.value)) {
+                  e.preventDefault();
+                  useTtsStore.getState().stop();
+                  try {
+                    aui.composer.setText("");
+                  } catch {
+                    // Ignore if composer is temporarily detached.
+                  }
+                }
+              }
+            }}
           />
           <div className={styles.composerToolbar}>
             <span className={styles.inputHint}>

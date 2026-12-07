@@ -1,0 +1,10 @@
+/Users/breakhappy/project/mozi-agent/mozi-particles-rs/target/release/build/wgpu-types/1e4732d56ff0b556/out/wgpu_types-1e4732d56ff0b556.d: /Users/breakhappy/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wgpu-types-22.0.0/src/lib.rs /Users/breakhappy/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wgpu-types-22.0.0/src/assertions.rs /Users/breakhappy/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wgpu-types-22.0.0/src/counters.rs /Users/breakhappy/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wgpu-types-22.0.0/src/math.rs
+
+/Users/breakhappy/project/mozi-agent/mozi-particles-rs/target/release/build/wgpu-types/1e4732d56ff0b556/out/libwgpu_types-1e4732d56ff0b556.rlib: /Users/breakhappy/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wgpu-types-22.0.0/src/lib.rs /Users/breakhappy/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wgpu-types-22.0.0/src/assertions.rs /Users/breakhappy/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wgpu-types-22.0.0/src/counters.rs /Users/breakhappy/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wgpu-types-22.0.0/src/math.rs
+
+/Users/breakhappy/project/mozi-agent/mozi-particles-rs/target/release/build/wgpu-types/1e4732d56ff0b556/out/libwgpu_types-1e4732d56ff0b556.rmeta: /Users/breakhappy/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wgpu-types-22.0.0/src/lib.rs /Users/breakhappy/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wgpu-types-22.0.0/src/assertions.rs /Users/breakhappy/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wgpu-types-22.0.0/src/counters.rs /Users/breakhappy/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wgpu-types-22.0.0/src/math.rs
+
+/Users/breakhappy/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wgpu-types-22.0.0/src/lib.rs:
+/Users/breakhappy/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wgpu-types-22.0.0/src/assertions.rs:
+/Users/breakhappy/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wgpu-types-22.0.0/src/counters.rs:
+/Users/breakhappy/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wgpu-types-22.0.0/src/math.rs:

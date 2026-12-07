@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { stripCodeBlocks } from "../agent/speechProjection";
+import { stripNonSpeechMarkdown } from "../agent/speechProjection";
 import { bridgeApi } from "../runtime/bridge";
 import { TtsAudioPlayer } from "../runtime/ttsAudioPlayer";
 
@@ -31,6 +31,9 @@ interface TtsStoreState {
   setAutoSpeak: (enabled: boolean) => void;
   toggleAutoSpeak: () => void;
   clearError: () => void;
+  isStreamActive: (streamKey: string) => boolean;
+  isManuallyStopped: () => boolean;
+  clearManualStop: () => void;
   startRunStream: (streamKey: string, sessionId: string) => void;
   appendDelta: (streamKey: string, text: string) => void;
   finishRunStream: (streamKey: string) => void;
@@ -41,7 +44,9 @@ interface TtsStoreState {
 let sharedPlayer: TtsAudioPlayer | null = null;
 let ipcSubscribed = false;
 let currentUtteranceId = "";
+let drainingUtteranceId = "";
 let currentStreamKey = "";
+let manuallyStopped = false;
 
 export const useTtsStore = create<TtsStoreState>((set, get) => {
   const ensureRuntimeBound = (): TtsAudioPlayer | null => {
@@ -51,6 +56,13 @@ export const useTtsStore = create<TtsStoreState>((set, get) => {
     if (!sharedPlayer) {
       sharedPlayer = new TtsAudioPlayer({
         onDrained: (drainedId) => {
+          if (drainedId === drainingUtteranceId) {
+            drainingUtteranceId = "";
+            if (!currentUtteranceId) {
+              set({ speakingKey: null });
+            }
+            return;
+          }
           if (currentUtteranceId !== drainedId) return;
           currentUtteranceId = "";
           currentStreamKey = "";
@@ -79,19 +91,29 @@ export const useTtsStore = create<TtsStoreState>((set, get) => {
           case "cancelled":
             sharedPlayer?.clearImmediate();
             currentUtteranceId = "";
+            drainingUtteranceId = "";
             currentStreamKey = "";
             set({ speakingKey: null });
             break;
           case "error": {
-            sharedPlayer?.clearImmediate();
+            const shouldPauseAuto = event.code === "UNCONFIGURED" || event.code === "AUTH_FAILED";
+            const isFatalInterrupt = shouldPauseAuto || event.code === "INVALID_ARGUMENT";
+            const failedUtteranceId = event.utteranceId ?? currentUtteranceId;
+            if (isFatalInterrupt || !failedUtteranceId) {
+              sharedPlayer?.clearImmediate();
+              drainingUtteranceId = "";
+            } else {
+              // 网络断连或超时：保留已缓冲到 AudioWorklet 的 PCM 音频让其自然播完，避免语音突然被掐断
+              drainingUtteranceId = failedUtteranceId;
+              sharedPlayer?.markNetworkFinished(failedUtteranceId);
+            }
             currentUtteranceId = "";
             currentStreamKey = "";
-            const shouldPauseAuto = event.code === "UNCONFIGURED" || event.code === "AUTH_FAILED";
             if (shouldPauseAuto && get().autoSpeak) {
               window.localStorage.setItem(AUTO_SPEAK_STORAGE_KEY, "false");
             }
             set({
-              speakingKey: null,
+              ...(isFatalInterrupt || !failedUtteranceId ? { speakingKey: null } : {}),
               ...(shouldPauseAuto ? { autoSpeak: false } : {}),
               errorMessage: event.message,
             });
@@ -125,6 +147,15 @@ export const useTtsStore = create<TtsStoreState>((set, get) => {
 
     clearError: () => set({ errorMessage: null }),
 
+    isStreamActive: (streamKey) =>
+      Boolean(streamKey && currentStreamKey === streamKey && currentUtteranceId),
+
+    isManuallyStopped: () => manuallyStopped,
+
+    clearManualStop: () => {
+      manuallyStopped = false;
+    },
+
     startRunStream: (streamKey, sessionId) => {
       const api = bridgeApi.tts;
       const player = ensureRuntimeBound();
@@ -132,7 +163,9 @@ export const useTtsStore = create<TtsStoreState>((set, get) => {
 
       const utteranceId = createUtteranceId();
       currentUtteranceId = utteranceId;
+      drainingUtteranceId = "";
       currentStreamKey = streamKey;
+      manuallyStopped = false;
       set({ speakingKey: streamKey, errorMessage: null });
 
       void player.prepare(utteranceId, 24000);
@@ -161,7 +194,7 @@ export const useTtsStore = create<TtsStoreState>((set, get) => {
         return;
       }
 
-      const cleaned = stripCodeBlocks(rawMarkdown);
+      const cleaned = stripNonSpeechMarkdown(rawMarkdown);
       if (!cleaned) return;
 
       const api = bridgeApi.tts;
@@ -170,7 +203,9 @@ export const useTtsStore = create<TtsStoreState>((set, get) => {
 
       const utteranceId = createUtteranceId();
       currentUtteranceId = utteranceId;
+      drainingUtteranceId = "";
       currentStreamKey = targetKey;
+      manuallyStopped = false;
       set({ speakingKey: targetKey, errorMessage: null });
 
       void player.prepare(utteranceId, 24000);
@@ -188,7 +223,9 @@ export const useTtsStore = create<TtsStoreState>((set, get) => {
     stop: () => {
       const prevId = currentUtteranceId;
       currentUtteranceId = "";
+      drainingUtteranceId = "";
       currentStreamKey = "";
+      manuallyStopped = true;
       sharedPlayer?.clearImmediate();
       if (prevId) {
         bridgeApi.tts?.sendCommand({ type: "cancel", utteranceId: prevId });
