@@ -11,7 +11,6 @@ import type {
   ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import type { RuntimeSessionDescriptor } from "../../agent-runtime";
 import type { PiConfig, PiModelBinding } from "../types";
@@ -70,15 +69,11 @@ export class PiSessionFactory {
     const activeCustomTools = [browserTool, wordcraftTool].filter(
       (tool): tool is ToolDefinition => Boolean(tool),
     );
-    const douyinSkillPath = path.join(
-      os.homedir(),
-      ".agents",
-      "skills",
-      "douyin-open-cli",
+    const skillsDir = path.join(this.config.dataDir, "skills");
+    const additionalSkillPaths = fs.existsSync(skillsDir) ? [skillsDir] : [];
+    const hasDouyinSkill = fs.existsSync(
+      path.join(skillsDir, "douyin-open-cli", "SKILL.md"),
     );
-    const additionalSkillPaths = fs.existsSync(douyinSkillPath)
-      ? [douyinSkillPath]
-      : [];
     const loader = new DefaultResourceLoader({
       cwd: descriptor.cwd,
       agentDir: piDir,
@@ -125,7 +120,7 @@ export class PiSessionFactory {
       systemPrompt: MOZI_SYSTEM_PROMPT,
       appendSystemPrompt: [
         browser ? BROWSER_WEB_GUIDELINES : PROVIDER_WEB_GUIDELINES,
-        ...(additionalSkillPaths.length > 0 ? [DOUYIN_FAVORITES_GUIDELINES] : []),
+        ...(hasDouyinSkill ? [DOUYIN_FAVORITES_GUIDELINES] : []),
         ...collectToolGuidelines(activeCustomTools),
       ],
     });
