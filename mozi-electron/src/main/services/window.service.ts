@@ -2,7 +2,10 @@ import { BrowserWindow, shell } from "electron";
 import path from "node:path";
 
 import type { BrowserWindowConstructorOptions, WebContents } from "electron";
-import type { WindowState, TokenMonitorTarget } from "../../../../shared/electron-api";
+import type {
+  WindowState,
+  TokenMonitorTarget,
+} from "../../../../shared/electron-api";
 import type { RendererEntry } from "../../env_config.types";
 
 export const MAIN_WINDOW_CHANNEL_ID = "main_window";
@@ -16,31 +19,82 @@ export interface WindowCreateOptions extends Omit<
 
 export type { WindowCreatePayload } from "../../../../shared/electron-api";
 
+function parseSafeExternalUrl(rawUrl: string): URL | null {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      return null;
+    }
+    // 拦截 https://user:pass@evil.com 这类带凭据的钓鱼链接
+    if (parsed.username || parsed.password) {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
 export class WindowService {
   private readonly windowMap = new Map<string, BrowserWindow>();
 
-  openTokenMonitor(entry: RendererEntry, target: TokenMonitorTarget): BrowserWindow {
+  openTokenMonitor(
+    entry: RendererEntry,
+    target: TokenMonitorTarget,
+  ): BrowserWindow {
     const channel = `token-monitor:${target.sessionId}`;
-    const query = new URLSearchParams({ sessionId: target.sessionId, ...(target.runId ? { runId: target.runId } : {}) });
+    const query = new URLSearchParams({
+      sessionId: target.sessionId,
+      ...(target.runId ? { runId: target.runId } : {}),
+    });
     const route = `/angetTokenMonitor?${query}`;
-    const destination: RendererEntry = entry.type === "file" ? { ...entry, hash: route }
-      : { type: "url", url: new URL(`angetTokenMonitor?${query}`, entry.url.endsWith("/") ? entry.url : `${entry.url}/`).href };
+    const destination: RendererEntry =
+      entry.type === "file"
+        ? { ...entry, hash: route }
+        : {
+            type: "url",
+            url: new URL(
+              `angetTokenMonitor?${query}`,
+              entry.url.endsWith("/") ? entry.url : `${entry.url}/`,
+            ).href,
+          };
     const existing = this.getWindow(channel);
     const win = this.createWindow(channel, destination, {
-      title: "Agent Token Monitor", width: 1180, height: 860, minWidth: 760, minHeight: 540, bgColor: "#141414",
+      title: "Agent Token Monitor",
+      width: 1180,
+      height: 860,
+      minWidth: 760,
+      minHeight: 540,
+      bgColor: "#141414",
     });
     if (!existing) {
       win.webContents.setWindowOpenHandler(({ url }) => {
         try {
           const link = new URL(url);
-          if (["https:", "http:"].includes(link.protocol) && !link.username && !link.password) void shell.openExternal(link.href).catch(() => {});
-        } catch { /* Ignore invalid source URLs. */ }
+          if (
+            ["https:", "http:"].includes(link.protocol) &&
+            !link.username &&
+            !link.password
+          )
+            void shell.openExternal(link.href).catch(() => {});
+        } catch {
+          /* Ignore invalid source URLs. */
+        }
         return { action: "deny" };
       });
-    } else if (destination.type === "url" ? win.webContents.getURL() !== destination.url : !win.webContents.getURL() || new URL(win.webContents.getURL()).hash.slice(1) !== route) {
+    } else if (
+      destination.type === "url"
+        ? win.webContents.getURL() !== destination.url
+        : !win.webContents.getURL() ||
+          new URL(win.webContents.getURL()).hash.slice(1) !== route
+    ) {
       // Reloading a different scope also releases the old window's Agent subscription.
-      const loading = destination.type === "url" ? win.loadURL(destination.url) : win.loadFile(destination.filePath, { hash: destination.hash });
-      void loading.catch(error => console.error("Failed to navigate token monitor:", error));
+      const loading =
+        destination.type === "url"
+          ? win.loadURL(destination.url)
+          : win.loadFile(destination.filePath, { hash: destination.hash });
+      void loading.catch((error) =>
+        console.error("Failed to navigate token monitor:", error),
+      );
     }
     return win;
   }
@@ -48,25 +102,40 @@ export class WindowService {
   openSessionViewer(url: string): BrowserWindow {
     const channel = "pi-session-viewer";
     const existing = this.getWindow(channel);
-    const win = this.createWindow(channel, { type: "url", url }, {
-      frame: true,
-      title: "Pi Session Viewer",
-      width: 1280,
-      height: 860,
-      minWidth: 880,
-      minHeight: 580,
-      bgColor: "#0f1115",
-    });
+    const win = this.createWindow(
+      channel,
+      { type: "url", url },
+      {
+        frame: true,
+        title: "Pi Session Viewer",
+        width: 1280,
+        height: 860,
+        minWidth: 880,
+        minHeight: 580,
+        bgColor: "#0f1115",
+      },
+    );
     if (!existing) {
       win.webContents.setWindowOpenHandler(({ url: targetUrl }) => {
         try {
           const link = new URL(targetUrl);
-          if (["https:", "http:"].includes(link.protocol) && !link.username && !link.password) void shell.openExternal(link.href).catch(() => {});
-        } catch { /* Ignore invalid source URLs. */ }
+          if (
+            ["https:", "http:"].includes(link.protocol) &&
+            !link.username &&
+            !link.password
+          )
+            void shell.openExternal(link.href).catch(() => {});
+        } catch {
+          /* Ignore invalid source URLs. */
+        }
         return { action: "deny" };
       });
     } else if (win.webContents.getURL() !== url) {
-      void win.loadURL(url).catch(error => console.error("Failed to navigate session viewer:", error));
+      void win
+        .loadURL(url)
+        .catch((error) =>
+          console.error("Failed to navigate session viewer:", error),
+        );
     }
     return win;
   }
@@ -138,8 +207,16 @@ export class WindowService {
     });
 
     win.setMenu(null);
-    win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
-
+    // win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+    win.webContents.setWindowOpenHandler(({ url }) => {
+      const safeUrl = parseSafeExternalUrl(url);
+      if (safeUrl) {
+        void shell.openExternal(safeUrl.href).catch((err) => {
+          console.error("[window.service] Failed to open external URL:", err);
+        });
+      }
+      return { action: "deny" };
+    });
     const publishState = () => {
       if (win.isDestroyed() || win.webContents.isDestroyed()) return;
       win.webContents.send("window:state-changed", {
@@ -149,15 +226,26 @@ export class WindowService {
     win.on("enter-full-screen", publishState);
     win.on("leave-full-screen", publishState);
     win.webContents.on("before-input-event", (event, input) => {
-      const closeModifier = process.platform === "darwin"
-        ? input.meta && !input.control
-        : input.control && !input.meta;
-      if (input.type === "keyDown" && input.key.toLowerCase() === "w" && closeModifier && !input.alt && !input.shift) {
+      const closeModifier =
+        process.platform === "darwin"
+          ? input.meta && !input.control
+          : input.control && !input.meta;
+      if (
+        input.type === "keyDown" &&
+        input.key.toLowerCase() === "w" &&
+        closeModifier &&
+        !input.alt &&
+        !input.shift
+      ) {
         event.preventDefault();
         win.close();
         return;
       }
-      if (input.type === "keyDown" && input.key === "Escape" && win.isFullScreen()) {
+      if (
+        input.type === "keyDown" &&
+        input.key === "Escape" &&
+        win.isFullScreen()
+      ) {
         win.setFullScreen(false);
         event.preventDefault();
       }

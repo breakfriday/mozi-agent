@@ -34,12 +34,19 @@ const MARKDOWN_REMARK_PLUGINS = [remarkGfm, remarkMath];
 const MARKDOWN_REHYPE_PLUGINS = [rehypeKatex];
 const MARKDOWN_SMOOTH_OPTIONS = { minCommitMs: 120 };
 
+const isExternalHttpUrl = (href?: string): boolean => {
+  if (!href) return false;
+  try {
+    const parsed = new URL(href);
+    return parsed.protocol === "http:" || parsed.protocol === "https:";
+  } catch {
+    // 相对路径、#anchor 等会进入这里，直接放行
+    return false;
+  }
+};
+
 const preprocessMarkdown = (text: string): string => {
-  if (
-    !text.includes("$") &&
-    !text.includes("\\(") &&
-    !text.includes("\\[")
-  ) {
+  if (!text.includes("$") && !text.includes("\\(") && !text.includes("\\[")) {
     return text;
   }
   return normalizeMathDelimiters(text);
@@ -181,15 +188,21 @@ const defaultComponents = {
         {...props}
       />
     ),
-    a: ({ className, ...props }) => (
-      <a
-        className={cn(
-          "aui-md-a text-primary hover:text-primary/80 underline underline-offset-2",
-          className,
-        )}
-        {...props}
-      />
-    ),
+    a: ({ className, ...props }) => {
+      const { href, target, rel } = props;
+      const isExternal = isExternalHttpUrl(href);
+      return (
+        <a
+          {...props}
+          className={cn(
+            "aui-md-a text-primary hover:text-primary/80 underline underline-offset-2",
+            className,
+          )}
+          target={isExternal ? "_blank" : target}
+          rel={isExternal ? "noopener noreferrer" : rel}
+        />
+      );
+    },
     blockquote: ({ className, ...props }) => (
       <blockquote
         className={cn(
