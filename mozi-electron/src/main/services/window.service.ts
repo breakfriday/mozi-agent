@@ -198,7 +198,7 @@ export class WindowService {
       transparent,
       webPreferences: {
         ...webPreferences,
-        preload: path.join(__dirname, "preload.js"),
+        preload: path.join(__dirname, "preload.cjs"),
         contextIsolation: true,
         sandbox: true,
         nodeIntegration: false,

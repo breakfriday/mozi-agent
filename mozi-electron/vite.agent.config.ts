@@ -18,6 +18,11 @@ export default defineConfig({
     // The standalone Agent tests share this directory with Main and preload.
     emptyOutDir: false,
     lib: { entry: "src/agent/entry.ts", formats: ["es"], fileName: () => "agent.mjs" },
-    rollupOptions: { external: [/^@earendil-works\//, /^@hfrancisla\//, /^node:/, ...builtinModules] },
+    rolldownOptions: {
+      external: [/^@earendil-works\//, /^@hfrancisla\//, /^node:/, ...builtinModules],
+      output: {
+        banner: 'import { createRequire as __moziCreateRequire } from "node:module"; const require = __moziCreateRequire(import.meta.url);',
+      },
+    },
   },
 });

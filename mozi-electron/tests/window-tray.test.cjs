@@ -192,7 +192,7 @@ test("window service loads URL/file entries and retains mozi window settings", (
   assert.equal(prefs.sandbox, true);
   assert.equal(prefs.contextIsolation, true);
   assert.equal(prefs.nodeIntegration, false);
-  assert.equal(prefs.preload, path.join(projectDir, ".vite/build/preload.js"));
+  assert.equal(prefs.preload, path.join(projectDir, ".vite/build/preload.cjs"));
   assert.equal(main.openHandler().action, "deny");
   const local = windowService.createWindow("local", { type: "file", filePath: "/renderer/index.html", hash: "/chat" });
   assert.equal(local.loaded.filePath, "/renderer/index.html");
