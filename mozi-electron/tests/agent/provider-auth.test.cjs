@@ -188,3 +188,33 @@ test('OpenAI Sign in with ChatGPT persists a stable deviceId, validates 1455 cal
   await tick();
   await assert.rejects(fetch('http://127.0.0.1:1455/auth/callback'));
 });
+
+test('OpenAI runtime exposes fallback gpt-6.3-astra without duplicating upstream entries', async t => {
+  const sdk = await import('@earendil-works/pi-coding-agent');
+  const { openaiPlugin } = load(path.resolve(__dirname, '../../src/agent/runtime/pi/providers/openai/index.ts'));
+  const { withFallbackOpenAIModels } = load(path.resolve(__dirname, '../../src/agent/runtime/pi/providers/openai/provider.ts'));
+  const { thinkingLevels } = load(path.resolve(__dirname, '../../src/agent/runtime/pi/providers/provider-view.ts'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mozi-openai-fallback-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const runtime = await sdk.ModelRuntime.create({ modelsPath: null, allowModelNetwork: false, credentials: {
+    read: async () => undefined, list: async () => [], delete: async () => {},
+    modify: async (_id, fn) => fn(undefined),
+  } });
+  runtime.registerProvider('openai', openaiPlugin.createConfig({ cwd: dir, agentDir: dir, onInvalidGrant: () => {} }));
+  openaiPlugin.validateRuntime(runtime, { cwd: dir, agentDir: dir, onInvalidGrant: () => {} });
+  const models = runtime.getModels('openai');
+  const astra63 = models.filter(m => m.id === 'gpt-6.3-astra');
+  assert.equal(astra63.length, 1);
+  assert.equal(astra63[0].name, 'GPT-6.3 Astra');
+  assert.equal(astra63[0].api, 'openai-responses');
+  assert.equal(astra63[0].contextWindow, 1_050_000);
+  assert.deepEqual([...thinkingLevels(astra63[0])], ['low', 'medium', 'high', 'xhigh', 'max']);
+
+  const upstream = [
+    models.find(m => m.id === 'gpt-6.2-astra'),
+    { ...astra63[0], name: 'Upstream GPT-6.3 Astra' },
+  ];
+  const merged = withFallbackOpenAIModels(upstream);
+  assert.equal(merged.filter(m => m.id === 'gpt-6.3-astra').length, 1);
+  assert.equal(merged.find(m => m.id === 'gpt-6.3-astra').name, 'Upstream GPT-6.3 Astra');
+});

@@ -15,6 +15,66 @@ export const OPENAI_PROVIDER = "openai";
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+type OpenAIProvider = NonNullable<ReturnType<ModelRuntime["getProvider"]>>;
+type OpenAIModel = ReturnType<OpenAIProvider["getModels"]>[number];
+type OpenAIProviderModel = ReturnType<
+  NonNullable<OpenAIProvider["getAllModels"]>
+>[number];
+
+type FallbackModelEntry = {
+  readonly id: string;
+  readonly name: string;
+  readonly templateId: string;
+  readonly overrides?: Partial<Omit<OpenAIModel, "id" | "name">>;
+};
+
+/**
+ * Fallback OpenAI chat models exposed before Pi's built-in/pi.dev catalog adds them.
+ * Entries are skipped automatically once the upstream catalog includes the same model ID.
+ */
+const FALLBACK_OPENAI_MODELS: readonly FallbackModelEntry[] = [
+  {
+    id: "gpt-6.3-astra",
+    name: "GPT-6.3 Astra",
+    templateId: "gpt-6.2-astra",
+    overrides: {
+      contextWindow: 1_050_000,
+    },
+  },
+];
+
+function isChatModel(model: OpenAIProviderModel): model is OpenAIModel {
+  return (
+    !("type" in model) || model.type === undefined || model.type === "chat"
+  );
+}
+
+export function withFallbackOpenAIModels<T extends OpenAIProviderModel>(
+  models: readonly T[],
+): readonly T[] {
+  let result: T[] | undefined;
+  for (const entry of FALLBACK_OPENAI_MODELS) {
+    const list = result ?? models;
+    if (list.some((model) => isChatModel(model) && model.id === entry.id)) {
+      continue;
+    }
+    const templateIndex = list.findIndex(
+      (model) => isChatModel(model) && model.id === entry.templateId,
+    );
+    if (templateIndex === -1) continue;
+    const template = list[templateIndex];
+    const fallbackModel = {
+      ...template,
+      ...entry.overrides,
+      id: entry.id,
+      name: entry.name,
+    } as T;
+    result = [...list];
+    result.splice(templateIndex + 1, 0, fallbackModel);
+  }
+  return result ?? models;
+}
+
 /** Reuse a single installation UUID across OpenAI ChatGPT OAuth logins. */
 export function getOrCreateDeviceId(agentDir: string): string {
   const filename = path.join(agentDir, "device.json");
@@ -60,6 +120,13 @@ export function configureOpenAIRuntime(
   if (!provider || !oauth) return;
   runtime.registerNativeProvider({
     ...provider,
+    getModels: () => withFallbackOpenAIModels(provider.getModels()),
+    ...(provider.getAllModels
+      ? {
+          getAllModels: () =>
+            withFallbackOpenAIModels(provider.getAllModels!()),
+        }
+      : {}),
     auth: {
       ...provider.auth,
       oauth: {
