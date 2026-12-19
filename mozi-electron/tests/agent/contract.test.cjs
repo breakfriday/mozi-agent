@@ -27,7 +27,7 @@ test("every public method has matching parameter and result validation", () => {
     "project.rename": [{ projectId: "p", name: "Renamed" }, { project: { id: "p", name: "Renamed", createdAt: timestamp, updatedAt: timestamp } }],
     "project.delete": [{ projectId: "p" }, { projectId: "p" }],
     "session.move": [{ sessionId: "session", projectId: null }, { session: { sessionId: "session", projectId: null, title: "Chat", createdAt: timestamp, updatedAt: timestamp } }],
-    "provider.refreshModels": [{ providerId: "antigravity" }, { providers: [] }],
+    "provider.refreshModels": [{ providerId: "openai" }, { providers: [] }],
     "model.settings": [{}, { providers: [] }],
     "provider.save": [{ providerId: "bailian-tp", apiKey: "test-only" }, { providers: [] }],
     "provider.remove": [{ providerId: "custom" }, { providers: [] }],
@@ -68,10 +68,10 @@ test("every public method has matching parameter and result validation", () => {
     }],
   };
   for (const action of ["start", "status", "cancel", "open", "submit", "logout"]) {
-    cases[`provider.auth.${action}`] = [{ providerId: "antigravity",
+    cases[`provider.auth.${action}`] = [{ providerId: "openai",
       ...(["cancel", "open", "submit"].includes(action) ? { loginId: "login" } : {}),
-      ...(action === "submit" ? { promptId: "prompt", callbackUrl: "http://localhost:51121/oauth-callback?code=x&state=y" } : {}),
-    }, action === "logout" ? { providers: [] } : { providerId: "antigravity", loginId: "login", phase: "waiting", revision: 1 }];
+      ...(action === "submit" ? { promptId: "prompt", callbackUrl: "http://127.0.0.1:1455/auth/callback?code=x&state=y&client_id=z" } : {}),
+    }, action === "logout" ? { providers: [] } : { providerId: "openai", loginId: "login", phase: "waiting", revision: 1 }];
   }
   assert.deepEqual(Object.values(contract.AGENT_API_METHODS).sort(), Object.keys(cases).sort());
   for (const [method, [params, result]] of Object.entries(cases)) {

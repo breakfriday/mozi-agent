@@ -63,15 +63,15 @@ app.whenReady().then(async () => {
   writeFileSync(path.join(piDir, 'models.json'), JSON.stringify({ providers: { 'local-test': { baseUrl: `http://127.0.0.1:${server.address().port}/v1`, api: 'openai-completions', models: [{ id: 'smoke', name: 'Smoke', reasoning: false, vision: false, contextWindow: 32000, maxTokens: 1024 }] } } }));
   writeFileSync(path.join(piDir, 'auth.json'), JSON.stringify({ 'local-test': { type: 'api_key', key: 'local-test-only' } }));
   let { call, events } = await spawn();
-  const antigravity = (await call('model.settings', {})).providers.find(p => p.id === 'antigravity');
-  assert.ok(antigravity.models.length > 0);
-  assert.deepEqual(antigravity.authMethods, ['oauth']);
-  assert.equal(antigravity.configured, false);
-  const login = await call('provider.auth.start', { providerId: 'antigravity' });
+  const openai = (await call('model.settings', {})).providers.find(p => p.id === 'openai');
+  assert.ok(openai.models.length > 0);
+  assert.deepEqual(openai.authMethods, ['oauth', 'api_key']);
+  assert.equal(openai.configured, false);
+  const login = await call('provider.auth.start', { providerId: 'openai' });
   await until(() => events.some(e => e.kind === 'provider.auth' && e.state.authUrl));
-  assert.equal((await call('provider.auth.cancel', { providerId: 'antigravity', loginId: login.loginId })).phase, 'cancelled');
-  await call('provider.auth.logout', { providerId: 'antigravity' });
-  assert.equal((await call('provider.auth.status', { providerId: 'antigravity' })).phase, 'idle');
+  assert.equal((await call('provider.auth.cancel', { providerId: 'openai', loginId: login.loginId })).phase, 'cancelled');
+  await call('provider.auth.logout', { providerId: 'openai' });
+  assert.equal((await call('provider.auth.status', { providerId: 'openai' })).phase, 'idle');
 
   const { sessionId } = await call('session.create', { clientOperationId: 'op' });
   assert.equal((await call('session.list', {})).items[0].title, '新会话');

@@ -14,9 +14,6 @@
     "paths": {
       "@hfrancisla/pi-session-viewer/dist/extension/index.js": [
         "./src/agent/runtime/pi/sessions/session-viewer.d.ts"
-      ],
-      "pi-antigravity/src/*": [
-        "./src/agent/runtime/pi/providers/antigravity/package.d.ts"
       ]
     }
   },

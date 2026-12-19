@@ -6,7 +6,7 @@ const os = require('node:os');
 const createLoader = require('../helpers/load-ts.cjs');
 async function fixture(t) {
   const sdk = await import('@earendil-works/pi-coding-agent');
-  const load = createLoader({ [path.resolve(__dirname, '../../src/agent/runtime/pi/providers/antigravity/provider.ts')]: await require('../helpers/antigravity.cjs')(), '@earendil-works/pi-coding-agent': sdk });
+  const load = createLoader({ '@earendil-works/pi-coding-agent': sdk });
   const { createPiProviderManager: createManager } = load(path.resolve(__dirname, '../../src/agent/runtime/pi/providers/create-providers.ts'));
   const root = mkdtempSync(path.join(os.tmpdir(), 'mozi-provider-'));
   const config = { dataDir: root, cwd: root, piDir: path.join(root, 'external-pi') };
@@ -768,61 +768,24 @@ test('desktop web modes are exclusive in real Responses payloads across switches
   await assert.rejects(f.manager.prepare({ ...selection, webMode: 'browser' }), e => e.code === 'UNSUPPORTED_CAPABILITY');
 });
 
-test('Antigravity ignores external Pi credentials and refuses API-key or endpoint bypasses', async t => {
+test('Google AI Ultra exposes builtin Gemini 4 models, ignores external Pi credentials and refuses API-key writes', async t => {
   const f = await fixture(t);
-  writeFileSync(path.join(f.config.piDir, 'auth.json'), JSON.stringify({ antigravity: {
+  writeFileSync(path.join(f.config.piDir, 'auth.json'), JSON.stringify({ 'google-ai-ultra': {
     type: 'oauth', access: 'external-only', refresh: 'external-refresh', expires: Date.now() + 3600000,
   } }));
-  const provider = (await f.manager.listProviders()).find(p => p.id === 'antigravity');
+  const provider = (await f.manager.listProviders()).find(p => p.id === 'google-ai-ultra');
+  assert.ok(provider);
   assert.equal(provider.configured, false);
-  assert.equal(JSON.stringify(provider.authMethods), '["oauth"]');
-  await assert.rejects(f.manager.saveProvider({ providerId: 'antigravity', apiKey: 'forbidden' }), e => e.code === 'INVALID_ARGUMENT');
-  await f.manager.auth.logout('antigravity');
-  assert.equal((await f.manager.listProviders()).find(p => p.id === 'antigravity').configured, false);
-  assert.equal(JSON.parse(readFileSync(path.join(f.config.piDir, 'auth.json'), 'utf8')).antigravity.access, 'external-only');
-  writeFileSync(path.join(f.config.piDir, 'models.json'), JSON.stringify({ providers: { antigravity: { apiKey: 'bypass' } } }));
-  assert.equal((await f.createManager(f.config).listProviders()).find(p => p.id === 'antigravity').configured, false);
-});
-
-test('dynamic Antigravity catalog publishes new Gemini models, preserves cache on failure and restores after restart', async t => {
-  const f = await fixture(t);
-  const originalFetch = globalThis.fetch;
-  let requests = 0, fail = false;
-  globalThis.fetch = async (url, init) => {
-    assert.ok(String(url).endsWith('/v1internal:fetchAvailableModels'));
-    assert.equal(JSON.parse(init.body).project, 'fixture-project');
-    requests++;
-    if (fail) throw new Error('fixture offline');
-    return new Response(JSON.stringify({ models: {
-      'gemini-4-fixture': { displayName: 'Gemini 4 Fixture', supportsThinking: true, supportsImages: true, maxTokens: 1048576, maxOutputTokens: 65536 },
-    } }), { status: 200, headers: { 'content-type': 'application/json' } });
-  };
-  t.after(() => { globalThis.fetch = originalFetch; f.manager.dispose(); });
-  writeFileSync(path.join(f.root, 'providers/auth.json'), JSON.stringify({ antigravity: {
-    type: 'oauth', access: 'fixture-access', refresh: 'fixture-refresh', expires: Date.now() + 3600000, projectId: 'fixture-project',
-  } }));
-  const notices = [];
-  const manager = f.createManager(f.config, true, undefined, id => notices.push(id));
-  t.after(() => manager.dispose());
-  const before = (await manager.listProviders()).find(p => p.id === 'antigravity');
-  assert.equal(before.catalogStatus, 'idle');
-  assert.equal(requests, 0, 'listing providers must not start network work');
-  manager.startBackgroundWork();
-  await manager.refreshProviderModels('antigravity');
-  const synced = (await manager.listProviders()).find(p => p.id === 'antigravity');
-  assert.ok(requests > 0); assert.equal(synced.catalogStatus, 'ready');
-  assert.ok(synced.models.some(m => m.id === 'gemini-4-fixture'));
-  assert.ok(notices.length >= 2);
-  const count = requests;
-  fail = true;
-  await manager.refreshProviderModels('antigravity');
-  assert.ok(requests > count);
-  const offline = (await manager.listProviders()).find(p => p.id === 'antigravity');
-  assert.equal(offline.catalogStatus, 'failed');
-  assert.ok(offline.models.some(m => m.id === 'gemini-4-fixture'));
-  const reopened = f.createManager(f.config); t.after(() => reopened.dispose());
-  assert.ok((await reopened.listProviders()).find(p => p.id === 'antigravity').models.some(m => m.id === 'gemini-4-fixture'));
-  await reopened.refreshProviderModels('antigravity');
+  assert.equal(provider.endpointLocked, true);
+  assert.deepEqual([...provider.authMethods], ['oauth']);
+  assert.ok(provider.models.some(m => m.id === 'gemini-4-hydrogen'));
+  assert.ok(provider.models.some(m => m.id === 'gemini-4-neon'));
+  assert.ok(provider.models.some(m => m.id === 'gemini-4-carbon'));
+  assert.ok(provider.models.some(m => m.id === 'gemini-3.5-flash-lite'));
+  await assert.rejects(f.manager.saveProvider({ providerId: 'google-ai-ultra', apiKey: 'forbidden' }), e => e.code === 'INVALID_ARGUMENT');
+  await f.manager.auth.logout('google-ai-ultra');
+  assert.equal((await f.manager.listProviders()).find(p => p.id === 'google-ai-ultra').configured, false);
+  assert.equal(JSON.parse(readFileSync(path.join(f.config.piDir, 'auth.json'), 'utf8'))['google-ai-ultra'].access, 'external-only');
 });
 
 test('dynamic Bailian catalog syncs latest Individual models, probes /models, coexists with custom models and caps off-mode Qwen output', async t => {

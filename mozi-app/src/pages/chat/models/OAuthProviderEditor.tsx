@@ -19,7 +19,7 @@ export function OAuthProviderEditor({ provider, onClose }: { provider: ProviderV
   const revision = useRef(-1);
   const active = !!state && ["starting", "waiting", "completing"].includes(state.phase);
   const accountLabel =
-    provider.id === "antigravity"
+    provider.id === "google-ai-ultra"
       ? "Google"
       : provider.id === "openai"
         ? "ChatGPT"
@@ -59,8 +59,10 @@ export function OAuthProviderEditor({ provider, onClose }: { provider: ProviderV
       <Alert type={state?.phase === "failed" || state?.phase === "expired" ? "warning" : "info"}
         title={active ? (state?.phase === "completing" ? "正在完成授权…" : `等待 ${accountLabel} 授权…`) : configured ? `已连接 ${accountLabel} 账号` : "尚未连接"}
         description={state?.message} />
-      <Alert type={catalog?.catalogStatus === "failed" ? "warning" : "info"}
-        title={catalog?.catalogMessage ?? "登录后可同步账号支持的最新模型。"} />
+      {catalog?.catalogStatus && (
+        <Alert type={catalog.catalogStatus === "failed" ? "warning" : "info"}
+          title={catalog.catalogMessage ?? "登录后可同步账号支持的最新模型。"} />
+      )}
       <Space wrap>
         {!active && <Button type="primary" disabled={!runtimeReady || busy} loading={busy}
           onClick={() => void action(async () => {
@@ -69,8 +71,8 @@ export function OAuthProviderEditor({ provider, onClose }: { provider: ProviderV
           })}>{configured ? "重新登录" : `使用 ${accountLabel} 登录`}</Button>}
         {active && <Button disabled={!runtimeReady || busy} onClick={() => void action(() => bridgeApi.agent.cancelProviderAuth({ providerId: provider.id, loginId: state.loginId }))}>取消登录</Button>}
         {active && state.authUrl && <Button disabled={!runtimeReady || busy} onClick={() => void action(() => bridgeApi.agent.openProviderAuth({ providerId: provider.id, loginId: state.loginId }))}>重新打开浏览器</Button>}
-        {configured && <Button disabled={!runtimeReady || busy || active || catalog?.catalogStatus === "refreshing"}
-          loading={catalog?.catalogStatus === "refreshing"} onClick={() => void action(async () => {
+        {configured && catalog?.catalogStatus && <Button disabled={!runtimeReady || busy || active || catalog.catalogStatus === "refreshing"}
+          loading={catalog.catalogStatus === "refreshing"} onClick={() => void action(async () => {
             await bridgeApi.agent.refreshProviderModels({ providerId: provider.id }); await modelActions.refresh();
           })}>刷新模型</Button>}
         {configured && <Button danger disabled={!runtimeReady || busy} onClick={() => void action(async () => {

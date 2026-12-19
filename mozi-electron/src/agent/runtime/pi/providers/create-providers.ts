@@ -4,9 +4,9 @@ import type { PiConfig } from "../types";
 import type { ProviderPlugin } from "./provider-plugin";
 import { deepseekPlugin } from "./deepseek";
 import { createBailianPlugin } from "./bailian";
-import { antigravityPlugin } from "./antigravity";
 import { openaiPlugin } from "./openai";
 import { googlePlugin } from "./google";
+import { googleAiUltraPlugin } from "./google-ai-ultra";
 import { ProviderRegistry } from "./provider-registry";
 import { CredentialRepository } from "./credential-repository";
 import { FileProviderConfigurationStore } from "./provider-configuration-store";
@@ -22,7 +22,7 @@ export function createPiProviderManager(
   plugins: readonly ProviderPlugin[] = [
     deepseekPlugin,
     createBailianPlugin(),
-    antigravityPlugin,
+    googleAiUltraPlugin,
     openaiPlugin,
     googlePlugin,
   ],
