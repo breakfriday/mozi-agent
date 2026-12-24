@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const vm = require('node:vm');
 const load = require('../helpers/load-ts.cjs')();
-const { extractPage } = load(path.resolve(__dirname, '../../src/main/services/browser-page-extractor.ts'));
+const { extractPage } = load(path.resolve(__dirname, '../../src/main/services/mozi-browser/browser-page-extractor.ts'));
 
 // Minimal isolated DOM tree to exercise `extractPage.toString()` with zero external bindings.
 function buildDom(spec, { url = 'https://example.com/doc', title = 'Doc Title', contentType = 'text/html', innerWidth = 1280 } = {}) {

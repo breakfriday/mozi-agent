@@ -3,3 +3,5 @@ dist
 dist-filelocal
 .env.local
 *.log
+test-results/
+playwright-report/

@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const { getEventListeners } = require('node:events');
 const load = require('../helpers/load-ts.cjs')({ electron: {} });
-const { MoziBrowser } = load(path.resolve(__dirname, '../../src/main/services/browser.service.ts'));
+const { MoziBrowser } = load(path.resolve(__dirname, '../../src/main/services/mozi-browser/browser.service.ts'));
 const operation = { action: 'read', target: 'current' };
 const result = { kind: 'read', title: 'Test', url: 'https://example.com', content: 'Test', truncated: false };
 const context = (requestId, controller = new AbortController()) => ({ requestId, sessionId: 'session', runId: 'run', toolCallId: requestId, signal: controller.signal, onProgress() {} });
@@ -84,8 +84,7 @@ test('deadline includes queue time and timed-out tasks release their listeners',
   assert.equal(browser.scheduler.size, 0);
 });
 
-const { BrowserTask } = load(path.resolve(__dirname, '../../src/main/services/browser-task.ts'));
-const { BrowserTaskScheduler } = load(path.resolve(__dirname, '../../src/main/services/browser-task-scheduler.ts'));
+const { BrowserTask, BrowserTaskScheduler } = load(path.resolve(__dirname, '../../src/main/services/mozi-browser/browser-task.ts'));
 test('progress callbacks cover manual wait/resume and retain exclusive browser ownership', async () => {
   const started = [];
   const scheduler = new BrowserTaskScheduler(async task => {

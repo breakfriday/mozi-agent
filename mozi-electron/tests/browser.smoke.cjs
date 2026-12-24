@@ -14,7 +14,7 @@ app.disableHardwareAcceleration();
 app.on('window-all-closed', () => {});
 const output = path.resolve(__dirname, '../.vite/browser-smoke/browser.cjs');
 mkdirSync(path.dirname(output), { recursive: true });
-buildSync({ stdin: { contents: `export { MoziBrowser } from './src/main/services/browser.service';
+buildSync({ stdin: { contents: `export { MoziBrowser } from './src/main/services/mozi-browser/browser.service';
   export { AgentTransport } from './src/main/agent/transport';
   export { utilityProcessConnection } from './src/main/agent/utility-process-connection';`, resolveDir: path.resolve(__dirname, '..') }, outfile: output,
   bundle: true, platform: 'node', format: 'cjs', target: 'node22', external: ['electron'] });

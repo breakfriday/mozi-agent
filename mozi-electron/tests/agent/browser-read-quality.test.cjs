@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const load = require('../helpers/load-ts.cjs')();
-const { hasStableReadBody, isReadPlaceholder } = load(path.resolve(__dirname, '../../src/main/services/browser-read-quality.ts'));
+const { hasStableReadBody, isReadPlaceholder } = load(path.resolve(__dirname, '../../src/main/services/mozi-browser/browser-reader.ts'));
 test('equal lengths do not establish stable body content', () => {
   assert.equal(hasStableReadBody('a'.repeat(2000), 'b'.repeat(2000)), false);
   assert.equal(hasStableReadBody('a'.repeat(2000) + '01', 'a'.repeat(2000) + '02'), true);

@@ -1,10 +1,23 @@
+/**
+ * Mozi 浏览器任务生命周期状态机与单窗口串行调度器。
+ *
+ * 单次任务状态流转：
+ *   created → queued → running ⇄ waiting_user → cancelling → succeeded / failed / cancelled
+ *
+ * 核心设计约束：
+ * 1. 总超时（默认 120s）从入队即开始计时，包含排队、加载、提取与等待用户验证的全部耗时；
+ * 2. 取消具有“协作式清理”语义：处于 running/waiting_user 被取消时进入 `cancelling`，
+ *    调度器必须等待宿主 runner 的 finally 清理（如释放 CDP debugger）完成后才启动下一个任务；
+ * 3. 任务一旦结束，必须彻底解绑外部 AbortSignal 监听与定时器，防止内存泄漏。
+ */
 import {
+  BROWSER_MAX_PENDING,
   BrowserFailure,
   type BrowserCallContext,
   type BrowserOperation,
   type BrowserProgress,
   type BrowserResult,
-} from "../../../../shared/browser";
+} from "../../../../../shared/browser";
 
 export type BrowserTaskState =
   | "created"
@@ -206,5 +219,103 @@ export class BrowserTask {
       this.controller.signal.removeEventListener("abort", this.cancelled);
     this.cancelled = undefined;
     this.resumeWait = undefined;
+  }
+}
+
+/**
+ * 单窗口串行调度器（BrowserTaskScheduler）：
+ * - 保证同一时刻只有一个任务操作 MoziBrowser 窗口（上限 BROWSER_MAX_PENDING=16）；
+ * - 排队中的任务被取消时直接从队列移除，绝不触发 runner；
+ * - 正在执行的任务被取消时尽力调用 stop() 停止页面加载，但仍等待其 execute() 彻底退出后再调度下一个任务。
+ */
+export class BrowserTaskScheduler {
+  private readonly tasks = new Map<string, BrowserTask>();
+  private readonly queue: BrowserTask[] = [];
+  private current?: BrowserTask;
+  private closed = false;
+  get active(): BrowserTask | undefined {
+    return this.current;
+  }
+  get size(): number {
+    return this.tasks.size;
+  }
+
+  constructor(
+    private readonly run: (task: BrowserTask) => Promise<BrowserResult>,
+    private readonly stop: (task: BrowserTask) => void,
+    private readonly finished: (task: BrowserTask) => void,
+    private readonly timeoutMs: number,
+  ) {}
+
+  enqueue(task: BrowserTask): void {
+    const id = task.context.requestId;
+    if (this.closed)
+      throw new BrowserFailure("UNAVAILABLE", "Mozi 浏览器已关闭。");
+    if (this.tasks.has(id) || this.tasks.size >= BROWSER_MAX_PENDING) {
+      throw new BrowserFailure(
+        "CAPACITY_EXCEEDED",
+        "浏览器任务重复或队列已满。",
+      );
+    }
+    if (task.state !== "created")
+      throw new Error("Only created tasks can be submitted.");
+    this.tasks.set(id, task);
+    this.queue.push(task);
+    task.onSubmitted(this.timeoutMs, () => {
+      if (this.current === task) {
+        // Stopping the host is best effort; task waits must still receive cancellation.
+        try {
+          this.stop(task);
+        } catch {
+          /* A closing target may already be gone. */
+        }
+      } else {
+        const index = this.queue.indexOf(task);
+        if (index >= 0) this.queue.splice(index, 1);
+        this.tasks.delete(id);
+      }
+    });
+    if (!task.cancellationRequested) {
+      try {
+        task.report({ stage: "queued", message: "等待 Mozi 浏览器执行任务…" });
+      } catch (error) {
+        task.cancel(error);
+      }
+    }
+    this.pump();
+  }
+  cancel(id: string, reason: unknown): void {
+    this.tasks.get(id)?.cancel(reason);
+  }
+  cancelAll(reason: unknown): void {
+    for (const task of [...this.tasks.values()]) task.cancel(reason);
+  }
+  dispose(reason: unknown): void {
+    this.closed = true;
+    this.cancelAll(reason);
+  }
+
+  private pump(): void {
+    if (this.current || this.closed) return;
+    const task = this.queue.shift();
+    if (!task) return;
+    this.current = task;
+    void this.execute(task);
+  }
+  private async execute(task: BrowserTask): Promise<void> {
+    try {
+      await task.execute(this.run);
+    } catch {
+      /* Task has already settled its result; release ownership below. */
+    } finally {
+      this.tasks.delete(task.context.requestId);
+      this.current = undefined;
+      try {
+        this.finished(task);
+      } catch {
+        /* Window titles must not strand the queue. */
+      }
+      this.pump();
+    }
   }
 }

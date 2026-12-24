@@ -43,9 +43,10 @@ read 的 offset 按 UTF-16 计数；offset=0（或不传）建立新全文快照
 - click：点击 elementId 指定的元素，支持页面链接、按钮和菜单。
 - fill：用 text 替换 elementId 指定输入框的全部内容；空字符串清空，不提交。成功返回 inputVerified=true。
 - press：向 elementId 指定的元素发送 key 按键，支持 Enter、Tab、Escape、ArrowUp、ArrowDown、ArrowLeft、ArrowRight。
+- scroll：滚动当前页面或指定可滚动容器，用于浏览长列表、评论区和无限滚动流。必填 direction（down/up/top/bottom），可选 pages（默认 0.8 屏，仅用于 down/up）和 elementId（滚局部容器）。返回 moved、atStart、atEnd、contentGrew 与滚动位置。
 
 交互约束：
-- elementId 必须来自最新 inspect；每次 click/fill/press 尝试后，整组旧编号失效。
+- elementId 必须来自最新 inspect；每次 click/fill/press/scroll 尝试后，整组旧编号失效。
 - click/press 支持 expect={elementId,text}，提供时执行前核对指定输入框的实际文本，不匹配则拒绝操作。站内搜索提交必须主动携带 expect；普通点击可省略。
 - dispatched 仅表示事件已发送，不代表业务成功。
 `,
@@ -58,7 +59,7 @@ read 的 offset 按 UTF-16 计数；offset=0（或不传）建立新全文快照
         if (!isBrowserOperation(params))
           throw new BrowserFailure(
             "INVALID_ARGUMENT",
-            "请按操作提供参数：search + query；read + url 或 target=current（可选 offset）；inspect 可选 query/filter；click + elementId；fill + elementId + text；press + elementId + key；click/press 提交站内搜索携带 expect={elementId,text}。不同操作参数不能混用。",
+            "请按操作提供参数：search + query；read + url 或 target=current（可选 offset）；inspect 可选 query/filter；click + elementId；fill + elementId + text；press + elementId + key；scroll + direction（可选 pages、elementId）；click/press 提交站内搜索携带 expect={elementId,text}。不同操作参数不能混用。",
           );
         const runId = getRunId();
         if (!runId)

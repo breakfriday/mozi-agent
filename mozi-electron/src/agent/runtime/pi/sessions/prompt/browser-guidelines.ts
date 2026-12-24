@@ -1,6 +1,7 @@
 import {
   BROWSER_MAX_ELEMENTS,
   BROWSER_MAX_INPUT_TEXT,
+  BROWSER_MAX_SCROLLS_PER_RUN,
   BROWSER_MAX_TEXT,
   BROWSER_TIMEOUT_MS,
 } from "../../../../../../../shared/browser";
@@ -17,7 +18,7 @@ export const BROWSER_GUIDELINES: string[] = [
 - 只使用当前工具定义的操作和参数，不猜测元素编号、CSS 选择器或执行任意页面脚本。
 - inspect 只列出可见的链接、按钮、表单控件、contenteditable 和常见 ARIA 控件；原生下拉选择、列表项、仅由脚本绑定点击的元素可能不出现，折叠内容需先展开再 inspect。
 - click/fill/press 会自动把目标滚动到视口并检查命中，都要求元素可见可交互。fill/press 先聚焦目标控件，不能获得焦点时失败；这里是页面内焦点，不要求窗口置前。
-- 每次新 inspect 会替换上一组编号；每次 click/fill/press 尝试以及页面导航、刷新后，旧编号均不可复用。后续交互先重新 inspect，即使 URL 未变。
+- 每次新 inspect 会替换上一组编号；每次 click/fill/press/scroll 尝试以及页面导航、刷新后，旧编号均不可复用。后续交互先重新 inspect，即使 URL 未变。
 - inspect 未找到目标时先取消 query/filter 再检查；仍找不到则说明限制，不猜测编号或声称目标不存在。
 - dispatched 只表示事件已发送；操作后用 mozi_browser(action=read, target=current) 或 action=inspect 核对业务结果，不能据此声称操作成功。
 `,
@@ -32,8 +33,10 @@ export const BROWSER_GUIDELINES: string[] = [
 `,
   `采集范围与完整性：
 - mozi_browser search 返回摘要，不代表已读来源正文；详细分析需用 mozi_browser(action=read, url) 继续读取相关结果的实际链接。
-- 按用户请求确定范围，需要更多内容时，通过 inspect 观察到的“下一页”“加载更多”“展开”等控件继续采集，操作后重新读取并去重。不要编造滚动或分页参数；正文 offset 只能依据已返回的 offset（缺省 0）与 content 的 UTF-16 长度计算。
-- 达到请求范围、明确没有更多内容，或重新观察后仍无进展时停止，不反复点击。
+- 按用户请求确定范围，非必要不滚动（首屏已能回答问题时不要盲目 scroll）。需要更多内容时，既可通过 inspect 观察到的“下一页”“加载更多”“展开”等控件翻页，也可使用 scroll（如 direction=down）浏览无限滚动流和长列表；若局部弹窗/侧边栏/内嵌列表需要滚动，可先 inspect 再传 elementId 滚动对应容器。
+- 控制滚动预算：用户未指定具体条数时，同一页面默认最多滚动 3–5 次；若目标是查看下方区块（如评论区），可适当增大 pages（如 2–3）减少重复全文 read。单轮任务对同一页面最多允许滚动 ${BROWSER_MAX_SCROLLS_PER_RUN} 次，达到预算上限时先基于已采集内容答复并说明页面可能还有更多未加载内容。
+- scroll 加载新内容后，应调用 mozi_browser(action=read, target=current)（不传 offset 或 offset=0）重新采集并去重，不要在滚动前的旧快照上用 offset>0 续读；正文 offset 只能依据已返回的 offset（缺省 0）与 content 的 UTF-16 长度计算。
+- 达到请求范围、scroll 返回 atEnd=true 且 contentGrew=false（或连续 moved=false）、明确没有更多内容，或重新观察后仍无进展时停止，不反复点击或滚动。
 - mozi_browser read 的 truncated=true 表示当前片段未完整返回全文；仅当当前片段尚未包含所需信息时，可用 mozi_browser(action=read, target=current, offset=已读末尾偏移) 分段续读后续内容，不传 offset 或 offset=0 会重新采集并替换本会话快照，不能随后拼接旧版本片段。truncated=false 也不代表覆盖未加载内容、折叠内容或其他网页分页。
 - target=current、offset>0 仅续读本会话固定快照；不重新提取、不反映采集后 DOM 变化。capturedAt 标识采集时间。快照过期、淘汰或导航后失效时，从 offset=0 重读并丢弃旧片段，不猜偏移；read(url) 的 offset 必须为 0。下一偏移使用返回 offset + content.length，不能固定加 24000（Emoji 边界可能少一个代码单元）。truncated=false 不代表前文已读或网站完整，片段可能从代码块/表格中间开始。
 - snapshot_not_cached_size_limit 表示正文超过缓存上限，不能继续 offset 读取；如实说明限制，不反复重试。

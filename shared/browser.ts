@@ -7,6 +7,10 @@ export const BROWSER_MAX_ELEMENTS = 100;
 export const BROWSER_MAX_INPUT_TEXT = 10_000;
 export const BROWSER_KEYS = ["Enter", "Tab", "Escape", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"] as const;
 export type BrowserKey = typeof BROWSER_KEYS[number];
+export const BROWSER_SCROLL_DIRECTIONS = ["down", "up", "top", "bottom"] as const;
+export type BrowserScrollDirection = typeof BROWSER_SCROLL_DIRECTIONS[number];
+export const BROWSER_MAX_SCROLL_PAGES = 5;
+export const BROWSER_MAX_SCROLLS_PER_RUN = 10;
 
 /** Checked against a fresh observed input immediately before sending an interaction. */
 export type BrowserInputExpectation = { elementId: string; text: string };
@@ -18,7 +22,8 @@ export type BrowserOperation =
   | { action: "inspect"; query?: string; filter?: "inputs" }
   | { action: "click"; elementId: string; expect?: BrowserInputExpectation }
   | { action: "fill"; elementId: string; text: string }
-  | { action: "press"; elementId: string; key: BrowserKey; expect?: BrowserInputExpectation };
+  | { action: "press"; elementId: string; key: BrowserKey; expect?: BrowserInputExpectation }
+  | { action: "scroll"; direction: BrowserScrollDirection; pages?: number; elementId?: string };
 
 const inputExpectationSchema = {
   type: "object", required: ["elementId", "text"], additionalProperties: false,
@@ -29,7 +34,7 @@ const inputExpectationSchema = {
   description: "click/press 提交站内搜索时必须携带。发送事件前核对指定输入框的实际内容；不匹配则拒绝操作。普通链接/菜单操作可省略。",
 };
 const operationFields = {
-  action: { type: "string", enum: ["search", "read", "inspect", "click", "fill", "press"], description: "search 搜索互联网；read 读取网页；inspect 查看当前页可交互元素；click 点击元素；fill 替换输入内容；press 对元素按键" },
+  action: { type: "string", enum: ["search", "read", "inspect", "click", "fill", "press", "scroll"], description: "search 搜索互联网；read 读取网页；inspect 查看当前页可交互元素；click 点击元素；fill 替换输入内容；press 对元素按键；scroll 滚动页面或容器以加载更多内容" },
   filter: { type: "string", enum: ["inputs"], description: "inspect 按输入控件筛选；查找站内搜索框时先用 filter=inputs 且不加 query，避免热搜占位词导致漏掉输入框" },
   expect: inputExpectationSchema,
   query: { type: "string", minLength: 1, maxLength: 1000, description: "search 的搜索词；inspect 可选的元素名称或占位提示过滤词" },
@@ -37,9 +42,11 @@ const operationFields = {
   url: { type: "string", minLength: 1, maxLength: 4096, description: "打开并读取此 HTTP(S) 网址；不可与 target 同时提供" },
   target: { type: "string", enum: ["current"], description: "直接读取 MoziBrowser 当前页面，不导航、不刷新；不可与 url 同时提供" },
   offset: { type: "integer", minimum: 0, maximum: BROWSER_MAX_OFFSET, description: "read 的 UTF-16 偏移；0 建立新快照，非零仅配合 target=current 续读本会话有效快照，使用上次 offset + content.length" },
-  elementId: { type: "string", minLength: 1, maxLength: 100, description: "最近一次 inspect 返回的元素编号；不可猜测；每次 click/fill/press 后需重新 inspect" },
+  elementId: { type: "string", minLength: 1, maxLength: 100, description: "最近一次 inspect 返回的元素编号；不可猜测；每次 click/fill/press/scroll 后需重新 inspect" },
   text: { type: "string", maxLength: BROWSER_MAX_INPUT_TEXT, description: "fill 替换全部输入内容，空字符串清空；不会提交表单" },
   key: { type: "string", enum: [...BROWSER_KEYS], description: "press 的按键；先重新 inspect 获取目标，Enter 可提交搜索，方向键可操作建议列表" },
+  direction: { type: "string", enum: [...BROWSER_SCROLL_DIRECTIONS], description: "scroll 的滚动方向：down 向下、up 向上、top 回到顶部、bottom 滚到底部" },
+  pages: { type: "number", minimum: 0.1, maximum: BROWSER_MAX_SCROLL_PAGES, description: "scroll 的滚动距离（按视口高度倍数，范围 0.1–5，默认 0.8，仅用于 down/up）" },
 };
 /** Model-facing schema and host validation describe the same operations. */
 export const BROWSER_OPERATION_SCHEMA = {
@@ -52,6 +59,7 @@ export const BROWSER_OPERATION_SCHEMA = {
     { properties: { action: { const: "click" }, elementId: operationFields.elementId, expect: operationFields.expect }, required: ["elementId"], additionalProperties: false },
     { properties: { action: { const: "fill" }, elementId: operationFields.elementId, text: operationFields.text }, required: ["elementId", "text"], additionalProperties: false },
     { properties: { action: { const: "press" }, elementId: operationFields.elementId, key: operationFields.key, expect: operationFields.expect }, required: ["elementId", "key"], additionalProperties: false },
+    { properties: { action: { const: "scroll" }, direction: operationFields.direction, pages: operationFields.pages, elementId: operationFields.elementId }, required: ["direction"], additionalProperties: false },
   ],
 };
 export type BrowserScope = { sessionId: string; runId: string; toolCallId: string };
@@ -62,7 +70,23 @@ export type BrowserResult =
   | { kind: "search"; query: string; url: string; results: { title: string; url: string; snippet: string }[] }
   | { kind: "read"; title: string; url: string; content: string; truncated: boolean; offset?: number; totalLength?: number; stability?: "stable" | "best_effort"; warnings?: string[]; capturedAt?: number }
   | { kind: "inspect"; title: string; url: string; elements: BrowserElement[]; truncated: boolean }
-  | { kind: "click" | "fill" | "press"; title: string; url: string; elementId: string; dispatched: true; inputVerified?: true };
+  | { kind: "click" | "fill" | "press"; title: string; url: string; elementId: string; dispatched: true; inputVerified?: true }
+  | {
+      kind: "scroll";
+      title: string;
+      url: string;
+      dispatched: true;
+      direction: BrowserScrollDirection;
+      moved: boolean;
+      atStart: boolean;
+      atEnd: boolean;
+      contentGrew: boolean;
+      scrollTop: number;
+      scrollHeight: number;
+      clientHeight: number;
+      scrollCount?: number;
+      elementId?: string;
+    };
 export type BrowserErrorCode = "INVALID_ARGUMENT" | "UNAVAILABLE" | "CAPACITY_EXCEEDED" | "CANCELLED"
   | "TIMEOUT" | "WINDOW_CLOSED" | "NAVIGATION_CHANGED" | "LOAD_FAILED" | "EXTRACTION_FAILED" | "STALE_ELEMENT" | "ELEMENT_NOT_INTERACTABLE" | "INPUT_MISMATCH";
 export type BrowserError = { code: BrowserErrorCode; message: string };
@@ -112,6 +136,10 @@ export function isBrowserOperation(v: unknown): v is BrowserOperation {
   if (v.action === "click") return only("action", "elementId", "expect") && text(v.elementId, 100) && expectation;
   if (v.action === "fill") return only("action", "elementId", "text") && text(v.elementId, 100) && text(v.text, BROWSER_MAX_INPUT_TEXT, true);
   if (v.action === "press") return only("action", "elementId", "key", "expect") && text(v.elementId, 100) && BROWSER_KEYS.includes(v.key as BrowserKey) && expectation;
+  if (v.action === "scroll") return only("action", "direction", "pages", "elementId")
+    && BROWSER_SCROLL_DIRECTIONS.includes(v.direction as BrowserScrollDirection)
+    && (v.pages === undefined || (typeof v.pages === "number" && Number.isFinite(v.pages) && v.pages >= 0.1 && v.pages <= BROWSER_MAX_SCROLL_PAGES))
+    && (v.elementId === undefined || text(v.elementId, 100));
   return false;
 }
 export function isBrowserResult(v: unknown): v is BrowserResult {
@@ -126,6 +154,12 @@ export function isBrowserResult(v: unknown): v is BrowserResult {
     && (v.offset === undefined || (Number.isInteger(v.offset) && Number(v.offset) >= 0 && Number(v.offset) <= BROWSER_MAX_OFFSET))
     && (v.totalLength === undefined || (Number.isInteger(v.totalLength) && Number(v.totalLength) >= 0 && Number(v.totalLength) <= 10_000_000));
   if (v.kind === "click" || v.kind === "fill" || v.kind === "press") return text(v.elementId, 100) && v.dispatched === true && (v.inputVerified === undefined || v.inputVerified === true);
+  if (v.kind === "scroll") return v.dispatched === true
+    && BROWSER_SCROLL_DIRECTIONS.includes(v.direction as BrowserScrollDirection)
+    && ["moved", "atStart", "atEnd", "contentGrew"].every(key => typeof v[key] === "boolean")
+    && ["scrollTop", "scrollHeight", "clientHeight"].every(key => typeof v[key] === "number" && Number.isFinite(v[key]) && Number(v[key]) >= 0)
+    && (v.scrollCount === undefined || (Number.isInteger(v.scrollCount) && Number(v.scrollCount) >= 1 && Number(v.scrollCount) <= BROWSER_MAX_SCROLLS_PER_RUN))
+    && (v.elementId === undefined || text(v.elementId, 100));
   return v.kind === "inspect" && typeof v.truncated === "boolean" && Array.isArray(v.elements) && v.elements.length <= BROWSER_MAX_ELEMENTS
     && v.elements.every(e => record(e) && text(e.elementId, 100) && text(e.role, 100) && text(e.name, 400, true)
       && typeof e.disabled === "boolean" && (e.href === undefined || isBrowserUrl(e.href))

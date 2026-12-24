@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const load = require('../helpers/load-ts.cjs')();
-const { BrowserReadSnapshots, sliceReadText } = load(path.resolve(__dirname, '../../src/main/services/browser-read-snapshots.ts'));
+const { BrowserReadSnapshots, sliceReadText } = load(path.resolve(__dirname, '../../src/main/services/mozi-browser/browser-reader.ts'));
 const make = (sessionId, text, time = 100) => ({ sessionId, navigation: 1, url: 'https://example.com', fullContent: text, capturedAt: time,
   result: { kind: 'read', url: 'https://example.com', title: 'Doc', content: 'first', truncated: true, stability: 'stable', warnings: [] } });
 test('snapshot continuation is session owned, fixed and navigation bound', () => {

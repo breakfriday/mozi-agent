@@ -292,5 +292,73 @@ test('browser tool instructions distinguish placeholder text and require guarded
   const text = tool.promptGuidelines.join('\n\n');
   assert.match(text, /filter=inputs/); assert.match(text, /expect=/);
   assert.match(text, /占位/); assert.match(text, /拼接/);
+  assert.match(text, /scroll/); assert.match(text, /atEnd=true/);
   assert.match(tool.description, /expect/);
+  assert.match(tool.description, /scroll/);
+});
+
+test('scroll contract and real Pi schema validation accept bounded scroll operations and reject invalid inputs', async () => {
+  const { validateToolArguments } = await import('@earendil-works/pi-ai');
+  const tool = createBrowserTool(async () => readResult, 'session', () => 'run');
+  for (const operation of [
+    { action: 'scroll', direction: 'down' },
+    { action: 'scroll', direction: 'up', pages: 1.5 },
+    { action: 'scroll', direction: 'top' },
+    { action: 'scroll', direction: 'bottom', elementId: 'snapshot:3' },
+    { action: 'scroll', direction: 'down', pages: 0.1, elementId: 'snapshot:1' },
+    { action: 'scroll', direction: 'down', pages: 5 },
+  ]) {
+    assert.equal(shared.isBrowserOperation(operation), true, JSON.stringify(operation));
+    assert.deepEqual(validateToolArguments(tool, { type: 'toolCall', id: 'call', name: tool.name, arguments: operation }), operation);
+  }
+  for (const operation of [
+    { action: 'scroll' },
+    { action: 'scroll', direction: 'left' },
+    { action: 'scroll', direction: 'down', pages: 0 },
+    { action: 'scroll', direction: 'down', pages: 5.1 },
+    { action: 'scroll', direction: 'down', elementId: '' },
+    { action: 'scroll', direction: 'down', query: 'bad' },
+  ]) {
+    assert.equal(shared.isBrowserOperation(operation), false, JSON.stringify(operation));
+    assert.throws(() => validateToolArguments(tool, { type: 'toolCall', id: 'call', name: tool.name, arguments: operation }), JSON.stringify(operation));
+  }
+  assert.equal(shared.isBrowserOperation({ action: 'scroll', direction: 'down', elementId: ' ' }), false);
+  const scrollResult = {
+    kind: 'scroll', title: 'Feed', url: readResult.url, dispatched: true,
+    direction: 'down', moved: true, atStart: false, atEnd: false, contentGrew: true,
+    scrollTop: 640, scrollHeight: 3200, clientHeight: 800,
+  };
+  assert.equal(shared.isBrowserResult(scrollResult), true);
+  assert.equal(shared.isBrowserResult({ ...scrollResult, elementId: 'snapshot:2', scrollCount: 3 }), true);
+  assert.equal(shared.isBrowserResult({ ...scrollResult, scrollCount: 0 }), false);
+  assert.equal(shared.isBrowserResult({ ...scrollResult, scrollCount: shared.BROWSER_MAX_SCROLLS_PER_RUN + 1 }), false);
+  assert.equal(shared.isBrowserResult({ ...scrollResult, dispatched: false }), false);
+  assert.equal(shared.isBrowserResult({ ...scrollResult, direction: 'left' }), false);
+  assert.equal(shared.isBrowserResult({ ...scrollResult, scrollTop: -1 }), false);
+  assert.equal(shared.isBrowserResult({ ...scrollResult, moved: 'yes' }), false);
+});
+
+test('scroll crosses reverse IPC with progress and bounded metrics', async t => {
+  let mainReceive;
+  const ipc = new IpcServer({}, packet => mainReceive(packet));
+  const transport = new AgentTransport(undefined, async (operation, ctx) => {
+    assert.equal(operation.action, 'scroll');
+    assert.equal(operation.direction, 'down');
+    assert.equal(operation.pages, 0.8);
+    ctx.onProgress({ stage: 'interacting', message: '正在滚动页面…' });
+    return {
+      kind: 'scroll', title: 'Feed', url: readResult.url, dispatched: true,
+      direction: operation.direction, moved: true, atStart: false, atEnd: false, contentGrew: true,
+      scrollTop: 640, scrollHeight: 4000, clientHeight: 800,
+    };
+  });
+  t.after(() => { ipc.dispose(); transport.dispose(); });
+  transport.connect({ postMessage: packet => { void ipc.receive(packet); }, onMessage: listener => { mainReceive = listener; return () => {}; }, onDisconnect: () => () => {} });
+  mainReceive({ protocolVersion: 1, kind: 'runtime', state: 'ready' });
+  const updates = [];
+  const result = await ipc.callBrowser({ action: 'scroll', direction: 'down', pages: 0.8 }, context(undefined, p => updates.push(p)));
+  assert.equal(result.kind, 'scroll');
+  assert.equal(result.moved, true);
+  assert.equal(result.contentGrew, true);
+  assert.equal(updates[0].stage, 'interacting');
 });

@@ -13,7 +13,7 @@ import { registerAgentIpc } from "./main/agent-ipc";
 import { AgentProcessManager } from "./main/agent/process-manager";
 import { registerAgentShutdown } from "./main/agent/app-lifecycle";
 import { createAgentLogger } from "../../shared/agent/logging";
-import { MoziBrowser } from "./main/services/browser.service";
+import { MoziBrowser } from "./main/services/mozi-browser/browser.service";
 import { AgentTransport } from "./main/agent/transport";
 
 import { installParticleSettings } from "./main/particles/settings";

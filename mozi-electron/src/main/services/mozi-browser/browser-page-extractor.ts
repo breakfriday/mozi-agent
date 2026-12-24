@@ -1,3 +1,15 @@
+/**
+ * Mozi 浏览器隔离世界只读网页提取器（DOM → 轻量结构化 Markdown）。
+ *
+ * 整体处理流水线（全程只读遍历真实 DOM，绝不修改页面节点、不依赖外部模块）：
+ * 1. 资源快筛：识别 PDF / 非文本二进制文档，立即返回 `unsupportedType` 终止无效提取；
+ * 2. 搜索模式（`kind="search"`）：提取 Bing 搜索结果条目并解码 `ck/a?u=a1...` 跳转包装链接；
+ * 3. 阅读模式（`kind="read"`）：
+ *    - 共享预算（深度/节点数/耗时）+ `WeakMap` 样式与后序子树文本统计缓存；
+ *    - 三层主体选区：单主文章剥离 / 多 `<article>` 讨论串聚合 / `<main>` 与几何面积+链接密度评分兜底；
+ *    - 递归下降 Markdown 序列化：支持开放 Shadow DOM 与 `<slot>`、动态围栏代码块、简单管道表与复杂合并表降级警告；
+ *    - 围栏状态感知的空行压缩 + UTF-16 代理对安全切片（`safeSlice`），同时输出供宿主缓存的 `fullContent`。
+ */
 export type ExtractedPage = {
   url: string;
   title: string;

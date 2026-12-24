@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const vm = require('node:vm');
 const load = require('../helpers/load-ts.cjs')();
-const { checkPageAccess } = load(path.resolve(__dirname, '../../src/main/services/browser-page-access.ts'));
+const { checkPageAccess } = load(path.resolve(__dirname, '../../src/main/services/mozi-browser/browser-reader.ts'));
 
 // Exercise the actual serialized function with no module bindings, as in Electron's isolated world.
 function check({ text = '', password = [], challenge = [], body = true } = {}) {
